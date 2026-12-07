@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Open Fitness Coach</title>
+  <meta name="description" content="Free, private, installable training and nutrition coach. Your data stays on your device or in your own private repository.">
+  <meta name="theme-color" content="#f2461f">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Coach">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top" id="top">
+      <a class="brand" href="#/today" aria-label="Open Fitness Coach, today">
+        <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h4l3-9 4 12 3-7h4"/></svg></span>
+        <span id="brand-title">Coach</span>
+      </a>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="sync-btn" type="button" aria-label="Sync status"></button>
+      <a class="icon-btn" href="#/settings" id="settings-btn" aria-label="Settings"></a>
+    </header>
+    <main id="view" tabindex="-1" aria-live="polite"></main>
+  </div>
+  <nav class="nav" id="nav" aria-label="Main"></nav>
+  <div id="sheets"></div>
+  <noscript><p style="padding:24px">Open Fitness Coach needs JavaScript.</p></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

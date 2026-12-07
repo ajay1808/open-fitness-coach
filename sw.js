@@ -1,0 +1,93 @@
+// Offline support: the app shell is precached; same-origin files are served stale-while-revalidate
+// so updates arrive on the next launch. API calls (weather, routing, Claude, GitHub) always go to the
+// network and are never cached here. Bump VERSION when releasing.
+const VERSION = 'ofc-2026-12-07b';
+const SHARE = 'ofc-share'; // files shared from other apps wait here until the app opens
+const SHELL = [
+  './',
+  'index.html',
+  'manifest.webmanifest',
+  'icons/icon.svg',
+  'icons/icon-192.png',
+  'css/app.css',
+  'js/ai.js',
+  'js/app.js',
+  'js/data/exercises.js',
+  'js/data/foods.js',
+  'js/data/guardrails.js',
+  'js/data/legal.js',
+  'js/data/meals.js',
+  'js/data/medications.js',
+  'js/data/races.js',
+  'js/data/stores.js',
+  'js/engine/coach.js',
+  'js/engine/events.js',
+  'js/engine/mealplan.js',
+  'js/engine/nutrition.js',
+  'js/engine/paces.js',
+  'js/engine/plan.js',
+  'js/engine/progression.js',
+  'js/engine/routing.js',
+  'js/engine/shopping.js',
+  'js/engine/targets.js',
+  'js/engine/weather.js',
+  'js/flows/devices.js',
+  'js/flows/food.js',
+  'js/flows/import-ui.js',
+  'js/flows/train.js',
+  'js/flows/weather.js',
+  'js/lib/dates.js',
+  'js/lib/fit.js',
+  'js/lib/html.js',
+  'js/lib/records.js',
+  'js/lib/unzip.js',
+  'js/main.js',
+  'js/store.js',
+  'js/sync.js',
+  'js/ui.js',
+  'js/vendor/anthropic.mjs',
+  'js/views/coach.js',
+  'js/views/food.js',
+  'js/views/profile-form.js',
+  'js/views/progress.js',
+  'js/views/races.js',
+  'js/views/run.js',
+  'js/views/settings.js',
+  'js/views/shop.js',
+  'js/views/today.js',
+  'js/views/train.js',
+  'js/views/welcome.js',
+];
+const CDN = /^https:\/\/(unpkg\.com\/(maplibre-gl|@zxing)|fonts\.(googleapis|gstatic)\.com)/;
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== SHARE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  const url = new URL(req.url);
+  // Android share sheet → this app (manifest share_target): keep the files, open the import screen.
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/share-target')) {
+    e.respondWith((async () => {
+      const form = await req.formData();
+      const cache = await caches.open(SHARE);
+      let i = 0;
+      for (const f of form.getAll('files')) if (f && typeof f !== 'string') await cache.put(new Request(`./shared/${Date.now()}${i++}-${encodeURIComponent(f.name)}`), new Response(f));
+      return Response.redirect('./#/train?import=shared', 303);
+    })());
+    return;
+  }
+  if (req.method !== 'GET') return;
+  const same = url.origin === self.location.origin;
+  if (!same && !CDN.test(req.url)) return; // APIs: network only
+  e.respondWith(caches.open(VERSION).then(async (cache) => {
+    const hit = await cache.match(req, { ignoreSearch: same });
+    const net = fetch(req).then((res) => { if (res.ok || res.type === 'opaque') cache.put(req, res.clone()); return res; }).catch(() => hit);
+    return hit || net;
+  }));
+});

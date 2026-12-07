@@ -1,0 +1,12 @@
+{
+  "name": "open-fitness-coach",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first, phone-installable fitness + nutrition coach with an optional Claude coach. No build step.",
+  "scripts": {
+    "serve": "python3 tools/serve.py 5173",
+    "test": "node tools/selftest.mjs"
+  },
+  "license": "MIT"
+}
