@@ -420,3 +420,17 @@ button.ai-prov { text-align: left; font: inherit; cursor: pointer; }
 .set-row > svg:last-child { color: var(--faint); flex: none; }
 .set-row .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-row .grow { min-width: 0; }
+
+/* Shopping across several stores */
+.shop-store { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 2px; padding-top: 10px; border-top: 2px solid var(--line); }
+.shop-store:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.sm-select { width: auto; flex: 0 1 auto; font-size: 13px; min-height: 30px; padding: 2px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: inherit; max-width: 100%; }
+.store-order { display: grid; gap: 6px; }
+.store-order .li { padding: 6px 0; }
+a.chip { color: inherit; }
+a.chip.on .muted { color: inherit; opacity: .7; }
+.check-line:has(.shop-acts) { align-items: flex-start; }
+.check-line:has(.shop-acts) > input { margin-top: 3px; }
+.shop-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+.shop-acts .btn.sm { min-height: 30px; padding: 0 6px; font-size: 13px; }
+.shop-acts .sm-select { max-width: 104px; text-overflow: ellipsis; }

@@ -14,7 +14,7 @@ A free training and nutrition coach that runs in your browser and installs on yo
 | **Plan** | Run plan for any distance from 5K to marathon, built back from your goal race: easy/hard balance, long-run build with cut-back weeks, taper, run-walk for returning runners. Two strength sessions a week with progressive overload. Field-sport prevention work. Warns you when the build is too short or too steep and suggests a later race. |
 | **Your constraints** | Training days and times, session length, gym or home equipment, health guardrails (healing wound, sensitive knees, low back, shoulder, recent sprain, posture work, or your own), and medicines. Blocked movements never appear in the plan, and phases relax on the dates you set. |
 | **Life happens** | Add a trip, illness, wedding or busy week: the plan moves hard sessions and long runs around it instead of piling them up after. |
-| **Food** | Log meals in plain words, from the food library, by barcode (Open Food Facts) or from a label. Daily targets for calories, protein and fiber move with the day's training. Meal plans from templates that fit your diet (vegetarian, vegan, pescatarian, egg/dairy, allergies, cuisines) and your pantry. Shopping list in store pack sizes. |
+| **Food** | Log meals in plain words, from the food library, by barcode (Open Food Facts) or from a label. Daily targets for calories, protein and fiber move with the day's training. Meal plans from templates that fit your diet (vegetarian, vegan, pescatarian, egg/dairy, allergies, cuisines) and your pantry. Shopping list split across the stores you use (supermarkets, warehouse clubs, Indian and Asian grocers, delivery apps, or your own), in your region's pack sizes; “not in stock” moves an item to your next store. Chains listed for the US, Canada, UK, Ireland, Europe, India, Australia, New Zealand, Singapore and the UAE. |
 | **Run day** | Weather briefing from Open-Meteo: what to wear, how much to slow down for heat and humidity, the best time window, air quality, wind direction for the first half, and which saved route suits the conditions. Plan new routes (out-and-back or loop) on OpenStreetMap. |
 | **Progress** | Weight trend (smoothed, not daily noise), weekly running volume against the plan, training heatmap, current fitness (VDOT) and race-time predictions, honest weekly review. |
 | **Races** | Regional race lists with entry type, registration and qualification notes, plus "find races near me" with the AI coach. |
@@ -102,7 +102,7 @@ Training follows published coaching methods (Daniels' VDOT paces, polarized 80/2
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 
-Issues and pull requests are welcome, especially race lists for more regions, foods and store packs, translations, and guardrail templates reviewed by clinicians. Please never include personal health data in issues, tests or examples. `node tools/selftest.mjs` must pass.
+Issues and pull requests are welcome, especially race lists for more regions, foods, store chains and regional pack sizes (`js/data/stores.js`), translations, and guardrail templates reviewed by clinicians. Please never include personal health data in issues, tests or examples. `node tools/selftest.mjs` must pass.
 
 ## Credits
 

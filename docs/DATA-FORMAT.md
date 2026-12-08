@@ -31,7 +31,7 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 
 | kind | where | what | main fields |
 |---|---|---|---|
-| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports` |
+| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports`, `region` (`us`, `ca`, `uk`, `ie`, `eu`, `in`, `au`, `nz`, `sg`, `ae`, `other`), `stores` (store ids, main store first), `customStores` (`[{id, label, kind}]`), `storeFor` (`{foodId: storeId}`, where you chose to buy an item) |
 | `prefs` | core | app settings that sync | `aiBudgetUsd`, weather limits, `privacy` (which outside services you allowed: `weather`, `maps`, `food`, `voice`, and `decidedAt`) |
 | `race` | log | a race you're doing or considering | `name`, `date`, `distanceKm`, `priority` (A/B/C), `status`, `goalTimeSec`, `url`, `entry`, `notes` |
 | `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user) |
@@ -64,7 +64,7 @@ Each person on a device has a user ID and password and their own IndexedDB datab
 
 A device link (`#/link?d=…`, made in Settings → Account → Add a device) carries the sync connection, AI keys and intervals.icu key, sealed with the account password (same PBKDF2 + AES-GCM). It sits in the URL fragment, which browsers never send to a web server.
 
-The profile also holds `tracking` (`trackers`, `phone`, `accounts`: your answers in Settings → Devices) and, in `targets`, an optional `probiotic` servings goal (0 or missing: not tracked). A planned meal may carry `scale` (portion multiplier, e.g. 1.25).
+The profile also holds `tracking` (`trackers`, `phone`, `accounts`: your answers in Settings → Devices) and, in `targets`, an optional `probiotic` servings goal (0 or missing: not tracked). Older profiles have one `store` instead of `stores`; the app still reads it and keeps it set to your main store. A `storeitem` `itemId` is a store's own item id (`c-…` on the Costco US list) or `<storeId>:<foodId>`. A planned meal may carry `scale` (portion multiplier, e.g. 1.25).
 
 ## Backups
 

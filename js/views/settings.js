@@ -16,7 +16,8 @@ import { weekStrip, aiPlanWeek } from '../flows/week-ui.js';
 import * as account from '../account.js';
 import * as bk from '../flows/backup.js';
 import { SERVICES, allowed } from '../privacy.js';
-import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFood, secPlace, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
+import { REGIONS, regionOf, myStores } from '../data/stores.js';
+import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFood, secPlace, secShop, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
 
 export const title = 'Settings';
 const PURPOSE = { food: 'Food logging', label: 'Label reading', coach: 'Coach chat', races: 'Race finder', review: 'Weekly review' };
@@ -31,7 +32,8 @@ const GROUPS = [
     ['training', 'Your week & equipment', 'calendar', () => { const w = app.planMeta()?.week; return w ? `${w.runDays?.length || 0} runs, ${w.strengthDays?.length || 0} strength a week` : 'Days, sports, equipment'; }],
     ['health', 'Health & medicines', 'heart', (p) => { const g = (p.guardrails || []).filter((x) => x.active !== false).length, m = (p.medications || []).length; return g || m ? `${g} health note${g === 1 ? '' : 's'} · ${m} medicine${m === 1 ? '' : 's'}` : 'Injuries, surgery, medicines'; }],
     ['food', 'Food', 'food', () => 'Diet, cuisines, targets'],
-    ['location', 'Place, weather & store', 'pin', (p) => p.location?.name || 'Not set'],
+    ['shop', 'Region & stores', 'cart', (p) => `${REGIONS[regionOf(p)]?.label} · ${myStores(p).map((x) => x.label).join(', ')}`],
+    ['location', 'Place & weather', 'pin', (p) => p.location?.name || 'Not set'],
   ]],
   ['Connections', [
     ['devices', 'Devices & apps', 'activity', (p) => ((p.tracking?.trackers || []).length ? 'Set up' : 'Watch, phone, apps, files')],
@@ -91,6 +93,7 @@ function sectionBody(id, p, theme) {
     case 'training': return html`${weekCard()}<hr class="sep">${secTraining(p)}<hr class="sep">${secEquipment(p)}`;
     case 'health': return secHealth(p);
     case 'food': return secFood(p);
+    case 'shop': return secShop(p);
     case 'location': return secPlace(p);
     case 'devices': return devicesCard();
     case 'sync': return syncSection();

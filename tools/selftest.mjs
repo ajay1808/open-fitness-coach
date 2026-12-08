@@ -8,6 +8,8 @@ import { mergeLists, shardFile, parseShard, shardOf } from '../js/lib/records.js
 import { generatePlan } from '../js/engine/plan.js';
 import { planDay, gapFillers } from '../js/engine/mealplan.js';
 import { buildList } from '../js/engine/shopping.js';
+import { STORES, storeItems, storesIn, myStores, regionOf, keepStoresFor, guessRegion, packFor } from '../js/data/stores.js';
+import { FOODS } from '../js/data/foods.js';
 import { medicationGuardrails, matchMedication } from '../js/data/medications.js';
 import { dailyTargets } from '../js/engine/targets.js';
 import { fmtPace, vdot, predictTime } from '../js/engine/paces.js';
@@ -94,6 +96,34 @@ await test('shopping list skips what you have', () => {
   const have = Object.fromEntries(all.slice(0, 2).map((l) => [l.foodId, { status: 'have', servingsLeft: 99 }]));
   const some = buildList({ mealPlans: mp, pantry: have });
   ok(some.length === all.length - 2, `pantry ignored: ${all.length} vs ${some.length}`);
+});
+
+await test('shopping across stores: next store when out, your choice wins', () => {
+  const plans = [{ meals: [{ items: [['paneer', 2], ['besan', 1], ['banana', 2]] }] }];
+  const stores = [STORES.costco, STORES['indian-grocery']];
+  const at = (l, id) => l.find((x) => x.foodId === id)?.storeId;
+  let l = buildList({ mealPlans: plans, stores, region: 'us' });
+  eq([at(l, 'paneer'), at(l, 'besan'), at(l, 'banana')], ['costco', 'indian-grocery', 'costco']);
+  l = buildList({ mealPlans: plans, stores, region: 'us', availability: { 'c-paneer': 'out' } });
+  eq(at(l, 'paneer'), 'indian-grocery', 'out at Costco:');
+  l = buildList({ mealPlans: plans, stores, region: 'us', storeFor: { banana: 'indian-grocery' } });
+  eq(at(l, 'banana'), 'indian-grocery', 'your choice:');
+  eq(l.map((x) => x.storeId), [...l.filter((x) => x.storeId === 'costco'), ...l.filter((x) => x.storeId !== 'costco')].map((x) => x.storeId), 'grouped by store:');
+  eq(myStores({ store: 'costco' }).map((s) => s.id), ['costco']); eq(regionOf({ store: 'costco' }), 'us'); // profiles from before
+  eq(myStores({ stores: ['my-1', 'tesco'], customStores: [{ id: 'my-1', label: 'Corner shop', kind: 'market' }] }).map((s) => s.label), ['Corner shop', 'Tesco']);
+});
+await test('regions set pack units, local staples and chains', () => {
+  const name = (st, region, id) => storeItems(STORES[st], region).find((i) => i.foodId === id)?.name || '';
+  ok(/oz/.test(name('walmart', 'us', 'greek-yogurt-nf')), 'US packs in oz');
+  ok(/kg/.test(name('tesco', 'uk', 'greek-yogurt-nf')) && !/\b(oz|lb)\b/.test(storeItems(STORES.tesco, 'uk').map((i) => i.name).join(' ')), 'UK packs in g/kg');
+  ok(/atta/i.test(name('bigbasket', 'in', 'chapati')), 'India buys atta, not rotis');
+  ok(!name('indian-grocery', 'us', 'whey') && name('indian-grocery', 'us', 'besan'), 'specialty stores carry part of the list');
+  ok(storesIn('in').some((s) => s.id === 'bigbasket') && !storesIn('in').some((s) => s.id === 'costco'), 'chains by region');
+  eq(keepStoresFor(['costco', 'trader-joes', 'my-1', 'indian-grocery'], 'in', [{ id: 'my-1' }]), ['my-1', 'indian-grocery']);
+  eq(keepStoresFor(['trader-joes'], 'uk'), ['supermarket']);
+  eq(['en-GB|Europe/London', 'en|Asia/Kolkata', 'de-DE|', 'en-US|', 'es-MX|America/Mexico_City', 'en|America/Toronto'].map((x) => guessRegion(...x.split('|'))), ['uk', 'in', 'eu', 'us', 'other', 'ca']);
+  const shop = FOODS.filter((f) => f.cat !== 'meal' && !(f.tags || []).includes('alcohol'));
+  eq(shop.filter((f) => !packFor(f.id, { region: 'us' }) || !packFor(f.id, { region: 'uk', bulk: true })).map((f) => f.id), [], 'no pack size:');
 });
 
 console.log('running & weather');

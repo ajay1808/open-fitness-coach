@@ -1,10 +1,9 @@
-// Shopping list: planned meals for the next N days → food servings → store packs,
-// minus what the pantry already has, routed around items marked unavailable at the store.
+// Shopping list: planned meals for the next N days → food servings → store packs, minus what the
+// pantry already has. With several stores, each item goes to the first store that carries it (or the
+// one you chose for it), and an item marked "not in stock" moves to the next store, then a substitute.
 import { MEAL_BY_ID } from '../data/meals.js';
 import { FOOD_BY_ID } from '../data/foods.js';
-import { STORES } from '../data/stores.js';
-
-const CAT_SECTION = { dairy: 'Dairy & eggs', produce: 'Produce', frozen: 'Frozen', bakery: 'Bakery', pantry: 'Pantry', drinks: 'Drinks', supplements: 'Supplements', meat: 'Meat & fish', meal: 'Pantry' };
+import { STORES, SECTIONS, CAT_SECTION, storeItems } from '../data/stores.js';
 
 // For cooked dishes (dal, chole, sabzi) shop for the base ingredient.
 const COOKED_TO_RAW = { 'dal-toor': 'lentils', 'dal-moong': 'lentils', chole: 'chickpeas', rajma: 'black-beans', sabzi: 'mixed-veg', palak: 'spinach', 'egg-white-dosa': 'egg-whites', poha: 'oats', idli: 'basmati-rice', dosa: 'basmati-rice' };
@@ -24,38 +23,59 @@ export function servingsNeeded(mealPlans) {
   return need;
 }
 
+const r1 = (x) => Math.round(x * 10) / 10;
+const packsOf = (short, item) => (item?.servings ? Math.max(1, Math.ceil(short / item.servings)) : null);
+
 // pantry: { foodId: { status: 'have'|'low'|'out', servingsLeft? } }; availability: { itemId: 'out' }
-export function buildList({ mealPlans, pantry = {}, storeId = 'supermarket', availability = {}, extraFoods = {} }) {
-  const store = STORES[storeId] || STORES.supermarket;
-  const need = servingsNeeded(mealPlans);
+// stores: store objects in your order (main first), or storeId for one built-in store.
+// storeFor: { foodId: storeId } where you chose to buy something.
+export function buildList({ mealPlans, pantry = {}, storeId = 'supermarket', stores = null, region = 'us', availability = {}, extraFoods = {}, storeFor = {} }) {
+  const list = (stores?.length ? stores : [STORES[storeId] || STORES.supermarket]).filter(Boolean);
+  const itemsOf = new Map(list.map((s) => [s.id, storeItems(s, region)]));
   const foods = { ...FOOD_BY_ID, ...extraFoods };
+  const orderFor = (foodId) => { const i = list.findIndex((s) => s.id === storeFor[foodId]); return i > 0 ? [list[i], ...list.filter((_, j) => j !== i)] : list; };
+  const find = (foodId) => {
+    let carried = false;
+    for (const s of orderFor(foodId)) {
+      const c = itemsOf.get(s.id).filter((i) => i.foodId === foodId);
+      if (c.length) carried = true;
+      const item = c.find((i) => availability[i.id] !== 'out');
+      if (item) return { store: s, item, carried };
+    }
+    return { carried };
+  };
+  const altFor = (foodId) => {
+    for (const s of orderFor(foodId)) { const item = alternativeFor(foodId, { items: itemsOf.get(s.id) }, availability); if (item) return { store: s, item }; }
+    return null;
+  };
+  const home = (foodId) => orderFor(foodId)[0];
   const lines = [];
-  for (const [foodId, servings] of Object.entries(need)) {
+  const add = (foodId, short, why, extra = {}) => {
+    const f = foods[foodId];
+    const hit = find(foodId);
+    if (hit.item) { lines.push({ foodId, storeId: hit.store.id, itemId: hit.item.id, name: hit.item.name, section: hit.item.section, packs: packsOf(short, hit.item), servings: r1(short), why, ...extra }); return; }
+    const alt = hit.carried ? altFor(foodId) : null;
+    if (alt) { lines.push({ foodId, storeId: alt.store.id, itemId: alt.item.id, name: `${alt.item.name} (instead of ${f?.name || foodId})`, section: alt.item.section, packs: packsOf(short, alt.item), servings: r1(short), alt: true, why, ...extra }); return; }
+    lines.push({ foodId, storeId: home(foodId).id, itemId: null, name: f?.name || foodId, section: CAT_SECTION[f?.cat] || 'Other', packs: null, servings: r1(short), unavailable: hit.carried, why, ...extra });
+  };
+  for (const [foodId, servings] of Object.entries(servingsNeeded(mealPlans))) {
     const p = pantry[foodId];
     let short = servings;
     if (p?.status === 'have') short = p.servingsLeft != null ? servings - p.servingsLeft : servings > 10 ? servings - 10 : 0;
     if (p?.status === 'low') short = Math.max(short, 1);
     if (short <= 0.25) continue;
-    const candidates = store.items.filter((i) => i.foodId === foodId);
-    const item = candidates.find((i) => availability[i.id] !== 'out') || null;
-    const f = foods[foodId];
-    if (item) {
-      lines.push({ foodId, itemId: item.id, name: item.name, section: item.section, packs: Math.max(1, Math.ceil(short / item.servings)), servings: Math.round(short * 10) / 10, why: `${Math.round(servings * 10) / 10} servings planned` });
-    } else {
-      const alt = candidates.length ? alternativeFor(foodId, store, availability) : null;
-      lines.push({ foodId, itemId: alt?.id || null, name: alt ? `${alt.name} (instead of ${f?.name || foodId})` : f?.name || foodId, section: alt?.section || CAT_SECTION[f?.cat] || 'Other', packs: alt ? Math.max(1, Math.ceil(short / alt.servings)) : null, servings: Math.round(short * 10) / 10, unavailable: candidates.length > 0 && !alt, alt: !!alt, why: `${Math.round(servings * 10) / 10} servings planned` });
-    }
+    add(foodId, short, `${r1(servings)} servings planned`);
   }
   // Pantry staples marked low/out that aren't already on the list
   for (const [foodId, p] of Object.entries(pantry)) {
     if ((p.status === 'low' || p.status === 'out') && !lines.some((l) => l.foodId === foodId)) {
-      const item = store.items.find((i) => i.foodId === foodId && availability[i.id] !== 'out');
-      const f = foods[foodId];
-      lines.push({ foodId, itemId: item?.id || null, name: item?.name || f?.name || foodId, section: item?.section || CAT_SECTION[f?.cat] || 'Other', packs: 1, staple: true, why: p.status === 'out' ? 'Out at home' : 'Running low' });
+      add(foodId, 0, p.status === 'out' ? 'Out at home' : 'Running low', { staple: true });
+      lines.at(-1).packs = 1;
     }
   }
-  const sections = store.sections.concat(['Other']);
-  lines.sort((a, b) => sections.indexOf(a.section) - sections.indexOf(b.section) || a.name.localeCompare(b.name));
+  const sections = SECTIONS.concat(['Other']);
+  const si = (id) => list.findIndex((s) => s.id === id);
+  lines.sort((a, b) => si(a.storeId) - si(b.storeId) || sections.indexOf(a.section) - sections.indexOf(b.section) || a.name.localeCompare(b.name));
   return lines;
 }
 
@@ -74,10 +94,11 @@ export function alternativeFor(foodId, store, availability = {}) {
   return null;
 }
 
-export function listAsText(lines, title = 'Shopping list') {
+export function listAsText(lines, title = 'Shopping list', storeLabels = null) {
   const out = [title];
-  let sec = null;
+  let st = null, sec = null;
   for (const l of lines) {
+    if (storeLabels && l.storeId !== st) { st = l.storeId; sec = null; out.push('', `== ${storeLabels[st] || st} ==`); }
     if (l.section !== sec) { sec = l.section; out.push('', sec.toUpperCase()); }
     out.push(`☐ ${l.name}${l.packs ? ` × ${l.packs}` : ''}`);
   }

@@ -1,5 +1,6 @@
 // Domain actions shared by the views and the AI coach's tools.
 import * as store from './store.js';
+import { REGIONS, regionOf, myStores } from './data/stores.js';
 import { today, addDays, diffDays, hhmm, mondayOf } from './lib/dates.js';
 import { round } from './lib/html.js';
 import { FOODS, FOOD_BY_ID } from './data/foods.js';
@@ -183,6 +184,7 @@ export function aiContext() {
       workouts: store.between('workout', addDays(t, -13), t).map(slim).map(({ track, ...w }) => w), // GPS tracks stay on the device
       metrics: store.between('metric', addDays(t, -13), t).map(slim),
     },
+    shopping: { region: REGIONS[regionOf(p)]?.label, stores: myStores(p).map((s) => s.label) }, // main store first
     planWarnings: planMeta()?.warnings || [],
     week: { ...(planMeta()?.week || {}), limits: weekLimits(p, history(), { hasRace: !!goalRace() }), availableDays: p.schedule?.availableDays || null },
     history: history(),

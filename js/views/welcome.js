@@ -7,7 +7,7 @@ import * as ai from '../ai.js';
 import { today } from '../lib/dates.js';
 import { DISCLAIMER, DISCLAIMER_SHORT } from '../data/legal.js';
 import { html, icon, toast, busy, usd } from '../ui.js';
-import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFoodBasics, secPlace, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
+import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFoodBasics, secPlace, secShop, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
 import { devicesStep, guideChange, guideClick } from '../flows/device-guide.js';
 import { privacyPanel, privacyMounted, privacyChange, privacyClick } from '../flows/privacy-ui.js';
 import { aiPanel, aiInput, aiChange, aiClick } from '../flows/ai-ui.js';
@@ -27,9 +27,9 @@ const STEPS = [
   { id: 'privacy', h: 'Privacy & permissions', sub: 'What leaves your device, and when. Change it any time in Settings.', body: () => privacyPanel({ setup: true }) },
   { id: 'you', h: 'You & your goal', sub: 'For calorie and protein targets, and a plan that starts at your level.', body: (p) => html`${secAbout(p)}<div class="divider"></div>${secGoals(p)}` },
   { id: 'week', h: 'Your week', sub: 'When you can train, games you play, and what you have at home.',
-    body: (p) => html`${secTraining(p)}<div class="divider"></div>${secEquipment(p)}<details class="gmore"><summary>Where you run and shop (optional: weather, routes, races)</summary><div style="margin-top:8px">${secPlace(p)}</div></details>`,
+    body: (p) => html`${secTraining(p)}<div class="divider"></div>${secEquipment(p)}<details class="gmore"><summary>Where you run (optional: weather, routes, races)</summary><div style="margin-top:8px">${secPlace(p)}</div></details>`,
     check: (p) => (hasDays(p) ? null : 'Tick at least one day you can train.') },
-  { id: 'health', h: 'Health & food', sub: 'Injuries, recent surgery and medicines shape the plan. What you eat shapes meal ideas.', body: (p) => html`${secHealth(p)}<div class="divider"></div>${secFoodBasics(p)}` },
+  { id: 'health', h: 'Health & food', sub: 'Injuries, recent surgery and medicines shape the plan. What you eat shapes meal ideas.', body: (p) => html`${secHealth(p)}<div class="divider"></div>${secFoodBasics(p)}<details class="gmore"><summary>Where you buy food (optional: region, stores, pack sizes)</summary><div style="margin-top:8px">${secShop(p)}</div></details>` },
   { id: 'devices', h: 'Devices & apps', sub: 'Optional. What you use, and the easiest way to bring your workouts in.', body: () => devicesStep() },
   { id: 'review', h: 'Your first week', sub: '', body: () => reviewBody() },
 ];

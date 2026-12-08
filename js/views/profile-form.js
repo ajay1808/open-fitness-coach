@@ -7,7 +7,7 @@ import { today, DOW_SHORT } from '../lib/dates.js';
 import { DIET_PATTERNS } from '../data/foods.js';
 import { GUARDRAIL_TEMPLATES, TAG_LABELS } from '../data/guardrails.js';
 import { MED_CLASSES, matchMedication, MED_CLASS_BY_ID, GENERAL_MED_NOTE } from '../data/medications.js';
-import { STORES } from '../data/stores.js';
+import { STORES, REGIONS, KINDS, storesIn, myStores, regionOf, guessRegion, keepStoresFor } from '../data/stores.js';
 import { RACE_PACKS } from '../data/races.js';
 import { defaultSchedule } from '../engine/plan.js';
 import { geocode } from '../engine/routing.js';
@@ -23,7 +23,7 @@ export function defaultProfile() {
   const us = /-US$/.test(navigator.language || '');
   return { id: 'profile', kind: 'profile', units: us ? 'imperial' : 'metric', bodyGoal: 'maintain', focus: ['run', 'strength'], sex: '', schedule: { ...defaultSchedule(), mode: 'auto', availableDays: [] }, sessionMin: 45,
     equipment: ['mat', 'band', 'wall'], equipmentPrefs: { dbIncrementKg: 2, dbMaxKg: null }, diet: { pattern: 'omnivore', allergies: [], cuisines: [], dislikes: '', slots: ['breakfast', 'lunch', 'dinner', 'snack', 'snack'], maxPrepMin: null, noAlcohol: false },
-    guardrails: [], medications: [], sports: [], store: 'supermarket', racePack: 'none', weatherPrefs: { treadmillBelowF: 5, treadmillAboveF: 90 }, fitness: {}, horizonWeeks: 20, startDate: today(), onboarded: false };
+    guardrails: [], medications: [], sports: [], store: 'supermarket', region: guessRegion(), stores: ['supermarket'], racePack: 'none', weatherPrefs: { treadmillBelowF: 5, treadmillAboveF: 90 }, fitness: {}, horizonWeeks: 20, startDate: today(), onboarded: false };
 }
 
 // ---------- path helpers ----------
@@ -41,6 +41,7 @@ export async function setP(path, value) {
   setPath(p, path, value);
   // Ticking free days lets the coach pick; picking days per session means "my own days".
   if (path === 'schedule.availableDays') p.schedule = { ...p.schedule, mode: 'auto', by: 'auto' };
+  if (path === 'region') setStores(p, keepStoresFor(storeIds(p), value, p.customStores));
   if (/^schedule\.(runDays|longRunDay|strengthDays|mobilityDays)$/.test(path)) p.schedule = { ...p.schedule, mode: 'custom', by: 'user' };
   const s = p.schedule || {};
   p.sessionsPerWeek = (s.runDays?.length || 0) + (s.strengthDays?.length || 0) + (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || s.sportDays || []).length, 0);
@@ -172,8 +173,36 @@ export function secPlace(p) {
       <div class="small ${loc ? '' : 'muted'}">${loc ? html`${icon('check', 14)} ${loc.name} (${round(loc.lat, 3)}, ${round(loc.lon, 3)})` : 'Not set'}</div></div>
     <p class="small muted" style="margin:0">Stored with your data only. Searching sends what you type to OpenStreetMap’s Nominatim; “current location” asks your browser once and stays on this device. Weather sends only the coordinates to Open-Meteo.</p>
     <div class="grid2"><label class="field">Treadmill below (feels-like °F)<input type="number" data-p="weatherPrefs.treadmillBelowF" data-t="num" value="${p.weatherPrefs?.treadmillBelowF ?? 5}"></label><label class="field">Treadmill above (°F)<input type="number" data-p="weatherPrefs.treadmillAboveF" data-t="num" value="${p.weatherPrefs?.treadmillAboveF ?? 90}"></label></div>
-    <label class="field">Where you shop<select data-p="store">${Object.entries(STORES).map(([k, v]) => html`<option value="${k}" ${p.store === k ? 'selected' : ''}>${v.label}</option>`)}</select></label>
     <label class="field">Race list region<select data-p="racePack">${Object.entries(RACE_PACKS).map(([k, v]) => html`<option value="${k}" ${p.racePack === k ? 'selected' : ''}>${v.label}</option>`)}<option value="none" ${p.racePack === 'none' ? 'selected' : ''}>None (use the AI race finder)</option></select></label>
+  </div>`;
+}
+
+// Where you shop: your region (pack sizes, which chains) and your stores, main store first.
+const storeIds = (p) => (p.stores?.length ? p.stores : [p.store || 'supermarket']);
+function setStores(p, ids) {
+  p.region = p.region || regionOf(p);
+  p.stores = ids;
+  p.store = ids.find((id) => STORES[id]) || 'supermarket'; // for older app versions on your other devices
+}
+export function secShop(p) {
+  const region = regionOf(p);
+  const mine = myStores(p), ids = mine.map((s) => s.id);
+  const custom = p.customStores || [];
+  const offered = [...storesIn(region), ...custom];
+  const metric = REGIONS[region]?.packs !== 'us';
+  return html`<div class="stack">
+    <label class="field">Country or region<select data-p="region">${Object.entries(REGIONS).map(([k, v]) => html`<option value="${k}" ${region === k ? 'selected' : ''}>${v.label}</option>`)}</select></label>
+    <div class="field"><span>Where you shop (tap each one you use)</span>
+      <div class="chips">${offered.map((s) => { const i = ids.indexOf(s.id); return html`<button type="button" class="chip ${i >= 0 ? 'on' : ''}" data-act="store-toggle" data-id="${s.id}" aria-pressed="${i >= 0}">${i >= 0 && ids.length > 1 ? html`<b class="num">${i + 1}</b>` : ''}${s.label}</button>`; })}</div></div>
+    ${ids.length > 1 ? html`<div class="field"><span>Order: each item goes to the first store that has it</span><div class="list store-order">${mine.map((s, i) => html`<div class="li"><span class="pill ${i === 0 ? 'good' : ''} num">${i + 1}</span><div class="grow t">${s.label}${i === 0 ? html` <span class="small muted">main store</span>` : ''}</div>${i > 0 ? html`<button class="btn ghost sm" data-act="store-up" data-id="${s.id}" type="button">${i === 1 ? 'Make main' : 'Move up'}</button>` : ''}</div>`)}</div></div>` : ''}
+    <details class="gmore"><summary>Add a store that isn’t listed</summary>
+      <div class="stack" style="margin-top:8px">
+        <div class="grid2"><label class="field">Store name<input id="store-name" maxlength="40" autocomplete="off" placeholder="e.g. Corner market"></label>
+        <label class="field">Kind<select id="store-kind">${Object.entries(KINDS).map(([k, v]) => html`<option value="${k}">${v.label}</option>`)}</select></label></div>
+        <button class="btn sm" data-act="store-add" type="button" style="justify-self:start">${icon('plus', 14)} Add store</button>
+        ${custom.length ? html`<div class="row wrap small">Your stores: ${custom.map((c) => html`<button class="btn ghost sm" data-act="store-del" data-id="${c.id}" type="button" aria-label="Delete ${c.label}">${c.label} ${icon('x', 12)}</button>`)}</div>` : ''}
+      </div></details>
+    <p class="small muted" style="margin:0">Your region sets the pack sizes on the shopping list (${metric ? 'g, kg and litres' : 'oz, lb and counts'}) and which stores are listed. Pack sizes are typical, not your store’s exact ones. On the list you can move any item to another of your stores.</p>
   </div>`;
 }
 
@@ -227,6 +256,33 @@ export function bindProfileForm(root, { onChange = null } = {}) {
   };
 }
 
+async function storeClick(a, b, root, p0) {
+  const p = structuredClone(p0 || defaultProfile());
+  const ids = [...storeIds(p)];
+  const id = b.dataset.id;
+  if (a === 'store-toggle') {
+    const i = ids.indexOf(id);
+    if (i >= 0) { if (ids.length === 1) { toast('Keep at least one store'); return; } ids.splice(i, 1); } else ids.push(id);
+    setStores(p, ids);
+  }
+  if (a === 'store-up') { const i = ids.indexOf(id); if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; setStores(p, ids); } }
+  if (a === 'store-add') {
+    const name = $('#store-name', root)?.value.trim();
+    if (!name) { toast('Type the store’s name'); $('#store-name', root)?.focus(); return; }
+    const sid = `my-${Date.now().toString(36)}`;
+    p.customStores = [...(p.customStores || []), { id: sid, label: name.slice(0, 40), kind: $('#store-kind', root)?.value || 'supermarket' }];
+    setStores(p, [...ids, sid]);
+    toast(`Added ${name}`);
+  }
+  if (a === 'store-del') {
+    p.customStores = (p.customStores || []).filter((c) => c.id !== id);
+    const rest = ids.filter((x) => x !== id);
+    setStores(p, rest.length ? rest : ['supermarket']);
+    if (p.storeFor) p.storeFor = Object.fromEntries(Object.entries(p.storeFor).filter(([, v]) => v !== id));
+  }
+  await store.put(p);
+}
+
 // Click handler for the profile sections; views call it from their own root.onclick.
 export async function profileClick(e, root, onChange = null) {
   const l = e.target.closest('[data-loc]');
@@ -242,6 +298,7 @@ export async function profileClick(e, root, onChange = null) {
     const p = app.profile();
     if (a === 'add-sport') { const eq = new Set(p.equipment || []); eq.add('ball'); await setP('equipment', [...eq]); await setP('sports', [...(p.sports || []), { name: (p.sports || []).length ? 'Sport' : 'Football', days: [0], rampWeeks: 4, active: true }]); onChange?.('sports'); }
     if (a === 'del-sport') { const list = [...(p.sports || [])]; list.splice(Number(b.dataset.i), 1); await setP('sports', list); onChange?.('sports'); }
+    if (a.startsWith('store-')) { await storeClick(a, b, root, p); onChange?.('stores'); return true; }
     if (a === 'add-med') medSheet(null, onChange);
     if (a === 'edit-med') medSheet(Number(b.dataset.i), onChange);
     if (a === 'del-med') { const list = [...(p.medications || [])]; list.splice(Number(b.dataset.i), 1); await setP('medications', list); onChange?.('medications'); }
