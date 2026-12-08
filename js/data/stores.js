@@ -75,6 +75,6 @@ export const STORES = {
 };
 
 export function storeItemsFor(storeId) {
-  const s = STORES[storeId] || STORES.costco;
+  const s = STORES[storeId] || STORES.supermarket;
   return s.items;
 }

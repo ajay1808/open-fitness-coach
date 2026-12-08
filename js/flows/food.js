@@ -6,6 +6,7 @@ import * as ai from '../ai.js';
 import { today, hhmm } from '../lib/dates.js';
 import { DIET_PATTERNS } from '../data/foods.js';
 import { itemTotals } from '../engine/nutrition.js';
+import { askConsent } from '../privacy.js';
 import { html, raw, icon, sheet, toast, busy, seg, bindSegs, segVal, round, loadScript, $, $$, usd, confirmSheet } from '../ui.js';
 
 const SLOTS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack'], ['drink', 'Drink']];
@@ -255,7 +256,8 @@ export async function lookupBarcode(code) {
   };
 }
 
-export function barcodeSheet({ date = today(), slot = null } = {}) {
+export async function barcodeSheet({ date = today(), slot = null } = {}) {
+  if (!(await askConsent('food'))) return;
   let stopScan = () => {};
   const s = sheet({ title: 'Scan barcode', body: html`
     <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:4/3"><video id="bv" playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
@@ -296,14 +298,14 @@ async function startScanner(video, onCode) {
     tick();
     return () => { stopped = true; stream.getTracks().forEach((t) => t.stop()); };
   }
-  await loadScript('https://unpkg.com/@zxing/browser@0.2.1/umd/zxing-browser.min.js');
+  await loadScript('https://unpkg.com/@zxing/browser@0.2.1/umd/zxing-browser.min.js', 'sha384-HRtzk9lZgkbSgvUyQrnfC/GxiXZgwaNyD7hC9wcXlsBpDhkS80ISl73juef2FRuf');
   const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
   const controls = await reader.decodeFromVideoDevice(undefined, video, (res) => { if (res && !stopped) { stopped = true; controls.stop(); onCode(res.getText()); } });
   return () => { stopped = true; controls.stop(); };
 }
 
 // ---------- quick-log bar (shared by Today and Food) ----------
-export const quickBar = (placeholder = 'What did you eat? e.g. 2 rotis, dal, curd') => html`
+export const quickBar = (placeholder = 'What did you eat? e.g. oatmeal with berries, coffee') => html`
   <form class="quick" data-quick>
     <input name="q" placeholder="${placeholder}" autocomplete="off" enterkeyhint="send" aria-label="Log food">
     ${'webkitSpeechRecognition' in window || 'SpeechRecognition' in window ? html`<button class="icon-btn" type="button" data-act="mic" aria-label="Dictate">${icon('mic', 20)}</button>` : ''}
@@ -319,7 +321,8 @@ export function bindQuickBar(root, getDate = () => today()) {
   form.querySelector('[data-photo]').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; quickLog({ text: form.q.value.trim(), files, date: getDate(), btn: form.querySelector('[type=submit]') }).then((ok) => { if (ok !== undefined) form.q.value = ''; }); };
   form.querySelector('[data-act=scan]').onclick = () => barcodeSheet({ date: getDate() });
   const mic = form.querySelector('[data-act=mic]');
-  if (mic) mic.onclick = () => {
+  if (mic) mic.onclick = async () => {
+    if (!(await askConsent('voice'))) return;
     const R = window.SpeechRecognition || window.webkitSpeechRecognition;
     const r = new R(); r.lang = navigator.language || 'en-US'; r.interimResults = true;
     mic.classList.add('on'); mic.style.color = 'var(--ember)';

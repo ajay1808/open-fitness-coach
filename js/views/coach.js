@@ -1,5 +1,6 @@
-// Coach: chat with Claude, which can change the plan through tools (life events, sessions, races,
-// logging, targets). Shows the cost of every reply and this month's AI spend.
+// Coach: chat with the AI coach team (Claude, OpenAI or Gemini). The lead coach hands jobs to
+// specialists who change the plan, log food and workouts, and look after recovery, each with its own
+// tools. Shows who did what, the cost of every reply and this month's AI spend.
 import * as store from '../store.js';
 import * as app from '../app.js';
 import * as ai from '../ai.js';
@@ -10,14 +11,20 @@ import { html, icon, usd, $, toast, esc } from '../ui.js';
 export const title = 'Coach';
 export const live = false; // manages its own DOM while a reply streams in
 
-const PROMPTS = [
-  'I’m going skiing for 3 days next month: replan around it',
-  'I missed my long run this weekend. What now?',
-  'What should I eat for dinner to hit protein and fiber?',
-  'How am I doing this week? Be honest.',
-  'My knee hurts a bit after running',
-  'Is my half marathon goal realistic?',
-];
+// Starter questions, fitted to the user's own goals rather than one example person.
+function prompts() {
+  const p = app.profile() || {};
+  const race = app.goalRace();
+  const runs = (p.schedule?.runDays || []).length > 0;
+  return [
+    'How am I doing this week? Be honest.',
+    'I’m travelling for 3 days next month: replan around it',
+    runs ? 'I missed my long run this weekend. What now?' : 'I missed two workouts this week. What now?',
+    `What should I eat for dinner to hit my ${p.bodyGoal === 'gain' ? 'protein and calories' : 'protein and fiber'}?`,
+    race ? `Is my ${race.name} goal realistic?` : runs ? 'Should I pick a race to aim for?' : 'What should I focus on next month?',
+    'Something hurts a bit after training. What should I do?',
+  ];
+}
 const TOOL_TEXT = {
   get_data: (i) => `Looked at your ${i.what}`,
   add_life_event: (i) => `Added “${i.title}” (${i.start} → ${i.end}) and rebuilt the plan`,
@@ -27,14 +34,20 @@ const TOOL_TEXT = {
   log_workout: (i) => `Logged workout: ${i.title}`,
   set_targets: (i) => `Set targets: ${i.kcalMin}–${i.kcalMax} kcal, ${i.proteinMin}–${i.proteinMax} g protein`,
   save_coach_note: () => 'Saved a note to your Today feed',
+  set_week: (i) => `Set your week: runs ${days(i.runDays)}${i.longRunDay >= 0 ? `, long run ${days([i.longRunDay])}` : ''}, strength ${days(i.strengthDays)}`,
+  log_checkin: () => 'Logged your check-in',
+  meal_ideas: (i) => `Looked at meal ideas for ${i.date}`,
+  search_races: (i) => `Searched for races near ${i.location}`,
 };
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const days = (ds = []) => (ds.length ? ds.map((d) => DOW[d]).join(', ') : 'none');
 
 const thread = () => store.getMeta('chat', []);
 const saveThread = (t) => store.setMeta('chat', t.slice(-60));
 
 function bubble(m) {
   if (m.role === 'user') return html`<div class="bubble me">${m.text}</div>`;
-  if (m.role === 'tool') return html`<div class="bubble tool">${icon(m.error ? 'alert' : 'check', 14)} ${m.text}</div>`;
+  if (m.role === 'tool') return html`<div class="bubble tool">${icon(m.error ? 'alert' : m.member ? 'sparkles' : 'check', 14)} ${m.text}</div>`;
   return html`<div class="bubble ai">${m.text}${m.cost != null ? html`<div class="small muted" style="margin-top:6px">${usd(m.cost)}${m.model ? ` · ${m.model.replace('claude-', '').replace(/-/g, ' ')}` : ''}</div>` : ''}</div>`;
 }
 
@@ -47,10 +60,10 @@ export function render() {
   const t = thread();
   if (!ai.hasKey()) return html`
     <div class="row" style="margin:8px 0 10px"><h1 class="grow">Coach</h1></div>
-    <div class="card"><h3>Two ways to get a coach</h3>
-      <p style="margin-top:8px"><b>1. In the app (Claude API).</b> Add your own Anthropic API key in Settings. Then tell the coach things like “I’m skiing Jan 15–17” and it rebuilds your plan, logs meals from a sentence or photo, and writes your weekly review. You pay Anthropic per use; the app shows every cent.</p>
-      <p><b>2. Free with Claude Code.</b> If you sync to a private GitHub repo, open that repo in Claude Code and talk to it there: it reads and edits the same data files.</p>
-      <a class="btn primary" href="#/settings?s=ai">${icon('sparkles', 18)} Add API key</a></div>
+    <div class="card"><h3>Your AI coach team</h3>
+      <p style="margin-top:8px">Paste a key from <b>Claude</b>, <b>OpenAI</b> or <b>Gemini</b>. Then just talk: “I’m skiing Jan 15–17”, “had a burrito bowl for lunch”, “my knee hurts”. A lead coach hands each job to a specialist (training planner, nutritionist, logger, recovery, race scout) who changes your plan or log for you. You pay the AI company per use; the app shows every cent.</p>
+      <p class="small muted">Free alternative: sync to a private GitHub repo and talk to Claude Code there; it edits the same data.</p>
+      <a class="btn primary" href="#/settings?s=ai">${icon('sparkles', 18)} Add an AI key</a></div>
     <p class="small muted" style="margin-top:12px">Everything else in the app (plans, feedback, weather, shopping) works without AI.</p>
     <p class="disclaimer">${DISCLAIMER_SHORT}</p>`;
   return html`
@@ -58,7 +71,7 @@ export function render() {
     <div class="small muted" id="spend">${spendLine()}</div>
     <div class="chat" id="chat" style="margin-top:12px">
       ${t.length ? t.map(bubble) : html`<div class="card flat"><b>Tell me what’s going on.</b><p class="small muted" style="margin:6px 0 10px">I can see your plan, food, workouts and check-ins, and I can change the plan for you.</p>
-        <div class="chips">${PROMPTS.map((p) => html`<button class="chip" data-prompt="${p}" type="button">${p}</button>`)}</div></div>`}
+        <div class="chips">${prompts().map((p) => html`<button class="chip" data-prompt="${p}" type="button">${p}</button>`)}</div></div>`}
     </div>
     <form class="composer" id="composer">
       <textarea name="q" rows="1" placeholder="Ask or tell your coach…" aria-label="Message"></textarea>
@@ -98,12 +111,16 @@ export function bind(root) {
     try {
       const r = await ai.coachChat({ history, userText: text, ctx: app.aiContext(), handlers: app.aiHandlers(),
         onStep: (s) => {
-          const m = s.type === 'tool' ? { role: 'tool', text: s.error ? `${s.name} failed: ${s.error}` : (TOOL_TEXT[s.name] || ((x) => x.name))(s.input), error: !!s.error } : { role: 'assistant', text: s.text };
+          if (s.type === 'text' && !s.text) return;
+          const who = s.who && s.who !== 'Coach' ? `${s.who}: ` : '';
+          const m = s.type === 'member' ? { role: 'tool', member: true, text: `${s.who} is on it` }
+            : s.type === 'tool' ? { role: 'tool', text: `${who}${s.error ? `${s.name} failed: ${s.error}` : (TOOL_TEXT[s.name] || ((x) => x.name))(s.input)}`, error: !!s.error }
+            : { role: 'assistant', text: s.text };
           t.push(m); $('#typing', root)?.remove(); append(m);
           chat.insertAdjacentHTML('beforeend', '<div class="bubble ai typing" id="typing"><i></i><i></i><i></i></div>');
         } });
       const last = [...t].reverse().find((m) => m.role === 'assistant');
-      if (last) { last.cost = r.costUsd; last.model = ai.models().main; const els = chat.querySelectorAll('.bubble.ai:not(.typing)'); const el = els[els.length - 1]; if (el) el.insertAdjacentHTML('beforeend', `<div class="small muted" style="margin-top:6px">${esc(usd(r.costUsd))} · ${esc(ai.models().main.replace('claude-', '').replace(/-/g, ' '))}</div>`); }
+      if (last) { last.cost = r.costUsd; last.model = ai.modelLabel(ai.models().main); const els = chat.querySelectorAll('.bubble.ai:not(.typing)'); const el = els[els.length - 1]; if (el) el.insertAdjacentHTML('beforeend', `<div class="small muted" style="margin-top:6px">${esc(usd(r.costUsd))} · ${esc(last.model)}</div>`); }
     } catch (e) {
       const m = { role: 'tool', text: e.message, error: true };
       t.push(m); append(m);

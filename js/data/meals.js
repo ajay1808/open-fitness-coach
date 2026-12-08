@@ -37,6 +37,22 @@ export const MEALS = [
   M('d-tofu-stirfry', 'Tofu & veg stir-fry with rice', ['dinner'], [['tofu-firm', 2], ['mixed-veg', 1.5], ['basmati-rice', 0.75], ['edamame', 0.5]], { cuisine: 'asian', prep: 20 }),
   M('d-salmon-quinoa', 'Salmon, quinoa, broccoli', ['dinner'], [['salmon', 1], ['quinoa', 1], ['broccoli', 1]], { prep: 20 }),
 
+  // More cuisines and diets, so no one eating pattern is the default.
+  M('b-veggie-omelette', 'Veggie omelette + whole-grain toast', ['breakfast'], [['egg', 3], ['spinach', 0.5], ['mixed-veg', 0.5], ['whole-grain-bread', 2]], { prep: 10 }),
+  M('b-breakfast-tacos', 'Breakfast tacos: eggs, black beans, salsa', ['breakfast'], [['egg', 2], ['egg-whites', 0.5], ['corn-tortilla', 1], ['black-beans', 1], ['salsa', 1]], { cuisine: 'mexican', prep: 10 }),
+  M('b-tofu-toast', 'Tofu scramble on toast with avocado', ['breakfast'], [['tofu-firm', 1.5], ['spinach', 1], ['whole-grain-bread', 2], ['avocado', 0.5]], { prep: 12 }),
+  M('b-soy-oats', 'Overnight oats with soy milk, berries & chia', ['breakfast'], [['oats', 1], ['soy-milk', 1], ['berries-frozen', 1], ['chia', 0.5], ['plant-protein-30', 0.5]], { prep: 3 }),
+  M('l-chicken-wrap', 'Chicken & hummus wrap with salad', ['lunch'], [['chicken-breast', 1], ['high-fiber-tortilla', 2], ['hummus', 1], ['salad-veg', 1.5]], { cuisine: 'mediterranean', prep: 8 }),
+  M('l-burrito-bowl', 'Black bean burrito bowl', ['lunch', 'dinner'], [['black-beans', 2], ['brown-rice', 0.75], ['salsa', 1], ['guacamole-cup', 1], ['mixed-veg', 0.5], ['tempeh', 0.5]], { cuisine: 'mexican', prep: 15 }),
+  M('l-shrimp-tacos', 'Shrimp tacos with slaw', ['lunch', 'dinner'], [['shrimp', 1], ['corn-tortilla', 1.5], ['salad-veg', 1], ['guacamole-cup', 0.5], ['salsa', 1]], { cuisine: 'mexican', prep: 15 }),
+  M('l-tempeh-quinoa', 'Tempeh & chickpea quinoa salad', ['lunch'], [['tempeh', 1], ['quinoa', 0.75], ['salad-veg', 1.5], ['chickpeas', 0.5], ['olive-oil', 0.5]], { cuisine: 'mediterranean', prep: 15 }),
+  M('d-chicken-sweet-potato', 'Chicken, sweet potato, broccoli', ['dinner'], [['chicken-breast', 1.25], ['sweet-potato', 1.5], ['broccoli', 1], ['olive-oil', 0.5]], { prep: 30 }),
+  M('d-beef-chili', 'Lean beef & bean chili', ['dinner', 'lunch'], [['lean-beef', 1], ['black-beans', 1], ['marinara', 1], ['mixed-veg', 1], ['cheddar', 0.5]], { cuisine: 'mexican', prep: 30 }),
+  M('d-lentil-pasta', 'Lentil pasta with marinara & veg', ['dinner', 'lunch'], [['pasta-lentil', 1.5], ['marinara', 1], ['mixed-veg', 1], ['spinach', 0.5]], { cuisine: 'mediterranean', prep: 15 }),
+  M('d-salmon-potato', 'Salmon, baked potato, green salad', ['dinner'], [['salmon', 1], ['potato', 1], ['salad-veg', 1.5], ['olive-oil', 0.5]], { prep: 25 }),
+  M('d-turkey-bolognese', 'Turkey bolognese with whole-wheat pasta', ['dinner'], [['turkey-ground', 1], ['pasta-ww', 1.25], ['marinara', 1], ['spinach', 0.5]], { cuisine: 'mediterranean', prep: 25 }),
+  M('d-tofu-traybake', 'Tofu, sweet potato & broccoli tray bake', ['dinner'], [['tofu-firm', 2], ['sweet-potato', 1.5], ['broccoli', 1], ['olive-oil', 0.5]], { prep: 35 }),
+
   // Snacks
   M('s-shake', 'Protein shake with milk (60–90 min from meals)', ['snack'], [['plant-protein-30', 1], ['milk-lowfat', 1]], { prep: 2 }),
   M('s-cottage-fruit', 'Cottage cheese + fruit', ['snack'], [['cottage-cheese', 1], ['blueberries', 0.75]], { prep: 2 }),
@@ -48,6 +64,9 @@ export const MEALS = [
   M('s-fiber-soda', 'Prebiotic soda + chana', ['snack'], [['prebiotic-soda', 1], ['roasted-chana', 0.5]], { prep: 1 }),
   M('s-rtd-shake', 'Ready-to-drink protein shake', ['snack'], [['protein-shake-rtd', 1]], { prep: 0 }),
   M('s-chaas', 'Masala chaas (buttermilk)', ['snack'], [['buttermilk', 1]], { cuisine: 'indian', prep: 2 }),
+  M('s-hummus-veg', 'Hummus with veggies + roasted chickpeas', ['snack'], [['hummus', 2], ['salad-veg', 1], ['roasted-chana', 0.5]], { prep: 3 }),
+  M('s-soy-banana', 'Soy milk + banana', ['snack'], [['soy-milk', 1], ['banana', 1]], { prep: 1 }),
+  M('s-kimchi-edamame', 'Edamame + kimchi', ['snack'], [['edamame', 1], ['kimchi', 1]], { cuisine: 'asian', prep: 3 }),
 ];
 
 export const MEAL_BY_ID = Object.fromEntries(MEALS.map((m) => [m.id, m]));

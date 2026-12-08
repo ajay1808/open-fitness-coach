@@ -36,7 +36,7 @@ export function render(params) {
     ${meter({ label: 'Protein', value: tot.protein, lo: t.protein[0], hi: t.protein[1], unit: ' g' })}
     ${meter({ label: 'Fiber', value: tot.fiber, lo: t.fiber[0], unit: ' g', max: t.fiber[1] * 1.2 })}
     ${meter({ label: 'Calories', value: tot.kcal, lo: t.kcal[0], hi: t.kcal[1], unit: '' })}
-    ${meter({ label: 'Probiotic servings', value: tot.probiotic, lo: t.probiotic, unit: '', max: Math.max(4, tot.probiotic) })}
+    ${t.probiotic > 0 ? meter({ label: 'Probiotic servings', value: tot.probiotic, lo: t.probiotic, unit: '', max: Math.max(4, tot.probiotic) }) : ''}
     ${meter({ label: 'Water', value: m.waterL || 0, lo: t.waterL, unit: ' L', max: t.waterL * 1.3 })}
     <div class="row wrap"><button class="btn sm" data-water="0.25" type="button">${icon('drop', 16)} +250 ml</button><button class="btn sm" data-water="0.5" type="button">+500 ml</button><button class="btn ghost sm" data-water="-0.25" type="button">−250 ml</button>
       <span class="spacer grow"></span><span class="small muted">Carbs ${round(tot.carbs)} g · Fat ${round(tot.fat)} g</span></div>
@@ -57,7 +57,7 @@ export function render(params) {
   <div class="section"><h2>Suggested plan</h2><span class="spacer"></span>
     ${event ? '' : html`<button class="btn ghost sm" data-act="shuffle" type="button">${icon('refresh', 16)} Shuffle</button>`}<a class="btn ghost sm" href="#/shop">${icon('cart', 16)} Shopping</a></div>
   ${event ? html`<div class="card"><b>${event.title}: ${event.dietMode} mode</b><ul class="small" style="padding-left:18px">${(DIET_MODES[event.dietMode] || ['Eat normally, protein at every meal']).map((x) => html`<li>${x}</li>`)}</ul></div>`
-    : mp.meals?.length ? html`<div class="card"><div class="list">${mp.meals.map((x) => html`<div class="li"><div class="grow"><div class="t">${x.title}</div><div class="s">${x.slot} · ${round(x.macros.kcal)} kcal · ${round(x.macros.protein)} g P · ${round(x.macros.fiber, 1)} g fib${x.macros.probiotic ? ' · probiotic' : ''}${x.prep ? ` · ${x.prep} min` : ''}</div></div><button class="btn sm" data-act="log-tpl" data-tpl="${x.templateId}" data-slot="${x.slot}" type="button">Log</button></div>`)}</div>
+    : mp.meals?.length ? html`<div class="card"><div class="list">${mp.meals.map((x) => html`<div class="li"><div class="grow"><div class="t">${x.title}</div><div class="s">${x.slot} · ${round(x.macros.kcal)} kcal · ${round(x.macros.protein)} g P · ${round(x.macros.fiber, 1)} g fib${x.macros.probiotic ? ' · probiotic' : ''}${x.prep ? ` · ${x.prep} min` : ''}</div></div><button class="btn sm" data-act="log-tpl" data-tpl="${x.templateId}" data-slot="${x.slot}" data-scale="${x.scale || 1}" type="button">Log</button></div>`)}</div>
       ${mp.totals ? html`<p class="small muted" style="margin-top:8px">Plan total: ${round(mp.totals.kcal)} kcal · ${round(mp.totals.protein)} g protein · ${round(mp.totals.fiber)} g fiber · ${round(mp.totals.probiotic, 1)} probiotic. ${mp.generated ? 'Built from your diet, cuisines and pantry.' : 'Saved plan.'}</p>` : ''}
       ${mp.generated ? html`<button class="btn sm" data-act="keep" type="button">${icon('lock', 16)} Keep this plan</button>` : ''}</div>`
       : html`<div class="card small muted">No meal templates fit your diet settings yet: check Settings → Food.</div>`}`;
@@ -88,7 +88,7 @@ export function bind(root, params) {
     if (a === 'new') foodSheet({ date: d });
     if (a === 'mine') myFoodsSheet();
     if (a === 'scan') barcodeSheet({ date: d });
-    if (a === 'log-tpl') logTemplate(d, { templateId: b.dataset.tpl, slot: b.dataset.slot });
+    if (a === 'log-tpl') logTemplate(d, { templateId: b.dataset.tpl, slot: b.dataset.slot, scale: Number(b.dataset.scale) || 1 });
     if (a === 'shuffle') {
       const prev = app.mealPlanFor(d);
       const mp = app.mealPlanFor(d, { refresh: true });

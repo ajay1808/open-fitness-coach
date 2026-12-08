@@ -27,7 +27,9 @@ export function dailyTargets(profile, { dayType = 'training', weightKg = null, d
   let kcal = null;
   const b = bmr({ sex: p.sex, weightKg: w, heightCm: p.heightCm, age });
   if (b) {
-    const activity = 1.35 + Math.min(0.3, (p.sessionsPerWeek || 4) * 0.04);
+    const s = p.schedule || {};
+    const perWeek = p.sessionsPerWeek || (s.runDays || s.strengthDays ? (s.runDays?.length || 0) + (s.strengthDays?.length || 0) + (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || s.sportDays || []).length, 0) : 4);
+    const activity = 1.35 + Math.min(0.3, perWeek * 0.04);
     kcal = b * activity + (GOAL_ADJ[p.bodyGoal] ?? 0);
   }
   if (o.kcal) kcal = (o.kcal[0] + o.kcal[1]) / 2;
@@ -39,8 +41,8 @@ export function dailyTargets(profile, { dayType = 'training', weightKg = null, d
 
   let protein;
   if (o.protein) protein = o.protein;
-  else if (w) protein = [round(w * (p.bodyGoal === 'lose' || p.bodyGoal === 'recomp' ? 1.8 : 1.6)), round(w * 2.2)];
-  else protein = [120, 150];
+  else if (w) { const r = proteinRule(p, w); protein = [round(r.kg * r.lo), round(r.kg * r.hi)]; }
+  else protein = [100, 140];
 
   const fiberMin = o.fiber ? o.fiber[0] : Math.max(25, round((kcal / 1000) * 14));
   const fiber = [fiberMin, o.fiber ? o.fiber[1] : fiberMin + 10];
@@ -51,16 +53,27 @@ export function dailyTargets(profile, { dayType = 'training', weightKg = null, d
     kcal: kcalRange,
     protein,
     fiber,
-    probiotic: o.probiotic ?? 2,
+    probiotic: o.probiotic || 0, // opt-in: 0 hides it
     waterL: water,
     sleepH: o.sleepH || [7.5, 9],
-    carbsNote: dayType === 'long' || dayType === 'race' ? 'Carb-forward day: add rice/roti/oats around the run; 30–60 g carbs per hour for runs over 75 min.' : null,
+    carbsNote: dayType === 'long' || dayType === 'race' ? 'Carb-forward day: add rice, bread, pasta, potatoes or oats around the run; 30–60 g carbs per hour for runs over 75 min.' : null,
   };
 }
 
 // Training paces & nutrition are personal; this explains where numbers came from.
 export function targetsExplainer(profile, weightKg) {
   if (profile?.targets?.protein) return 'Using the targets you set in your profile.';
-  if (weightKg) return `Protein ${round(weightKg * 1.6)}–${round(weightKg * 2.2)} g = 1.6–2.2 g per kg at ${round(weightKg, 1)} kg.`;
-  return 'Log your weight to personalise targets.';
+  if (!weightKg) return 'Log your weight to personalise targets.';
+  const r = proteinRule(profile || {}, weightKg);
+  return `Protein ${round(r.kg * r.lo)}–${round(r.kg * r.hi)} g = ${r.lo}–${r.hi} g per kg ${r.ref ? `of a reference weight (${round(r.kg)} kg, BMI 25 at your height), because protein needs follow lean mass` : `at ${round(weightKg, 1)} kg`}.`;
+}
+
+// Protein per kg by goal (ISSN 2017: 1.4–2.0 g/kg for active people; 1.6–2.2 g/kg while losing
+// fat or building muscle, Morton 2018). Above BMI 27 the reference weight is BMI 25 at the
+// person's height, since needs follow lean mass, not total weight.
+export function proteinRule(p, w) {
+  const h = p.heightCm ? p.heightCm / 100 : null;
+  const ref = h && w / (h * h) > 27 ? 25 * h * h : null;
+  const [lo, hi] = ['lose', 'recomp', 'gain'].includes(p.bodyGoal) ? [1.6, 2.2] : [1.4, 1.8];
+  return { kg: ref || w, lo, hi, ref: !!ref };
 }

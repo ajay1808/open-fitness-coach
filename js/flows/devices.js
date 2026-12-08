@@ -178,9 +178,12 @@ export const icuConfig = () => store.local('intervals', null);
 export const setIcuConfig = (c) => store.setLocal('intervals', c);
 
 async function icu(path, key) {
-  const res = await fetch(`${ICU}${path}`, { headers: { Authorization: `Basic ${btoa(`API_KEY:${key}`)}` } });
+  let res;
+  try { res = await fetch(`${ICU}${path}`, { headers: { Authorization: `Basic ${btoa(`API_KEY:${key}`)}` } }); }
+  catch { throw new Error('Couldn’t reach intervals.icu. Check your connection and try again.'); }
   if (res.status === 401 || res.status === 403) throw new Error('intervals.icu refused the key. Copy it again from intervals.icu → Settings → Developer Settings.');
-  if (!res.ok) throw new Error(`intervals.icu error ${res.status}`);
+  if (res.status === 429) throw new Error('intervals.icu is busy (too many requests). Try again in a minute.');
+  if (!res.ok) throw new Error(`intervals.icu error ${res.status}. Try again later.`);
   return res.json();
 }
 

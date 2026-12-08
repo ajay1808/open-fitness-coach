@@ -28,11 +28,12 @@ export function allowedMeals(diet, foods = FOOD_BY_ID) {
 }
 
 function score(tot, targets, extras) {
-  const [pLo, pHi] = targets.protein, [kLo, kHi] = targets.kcal, [fLo] = targets.fiber;
+  const [pLo, pHi] = targets.protein, [kLo, kHi] = targets.kcal, [fLo, fHi = fLo + 10] = targets.fiber;
   let s = 0;
-  if (tot.protein < pLo) s += ((pLo - tot.protein) / pLo) * 40; else if (tot.protein > pHi + 15) s += ((tot.protein - pHi) / pHi) * 8;
-  if (tot.kcal < kLo) s += ((kLo - tot.kcal) / kLo) * 30; else if (tot.kcal > kHi) s += ((tot.kcal - kHi) / kHi) * 45;
+  if (tot.protein < pLo) s += ((pLo - tot.protein) / pLo) * 40; else if (tot.protein > pHi + 20) s += ((tot.protein - pHi - 20) / pHi) * 6; // extra protein is harmless, just unneeded
+  if (tot.kcal < kLo) s += ((kLo - tot.kcal) / kLo) * 50; else if (tot.kcal > kHi) s += ((tot.kcal - kHi) / kHi) * 45;
   if (tot.fiber < fLo) s += ((fLo - tot.fiber) / fLo) * 20;
+  else if (tot.fiber > fHi + 15) s += ((tot.fiber - fHi - 15) / fHi) * 12; // a lot more fiber than usual upsets most stomachs
   if (tot.probiotic < targets.probiotic) s += (targets.probiotic - tot.probiotic) * 4;
   return s + extras;
 }
@@ -57,6 +58,14 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
   }
   const macroCache = new Map();
   const mm = (m) => { if (!macroCache.has(m.id)) macroCache.set(m.id, mealMacros(m, foods)); return macroCache.get(m.id); };
+  // Mix cuisines across the day unless the user picked just one.
+  const mixing = (diet?.cuisines?.length || 0) !== 1;
+  const sameCuisine = (chosen) => {
+    if (!mixing) return 0;
+    const n = {};
+    for (const m of chosen) if (m.cuisine && m.cuisine !== 'any') n[m.cuisine] = (n[m.cuisine] || 0) + 1;
+    return Object.values(n).reduce((a, c) => a + Math.max(0, c - 1) * 2.5, 0);
+  };
   let best = null;
   const add = (a, b) => ({ kcal: a.kcal + b.kcal, protein: a.protein + b.protein, carbs: a.carbs + b.carbs, fat: a.fat + b.fat, fiber: a.fiber + b.fiber, probiotic: a.probiotic + b.probiotic });
   const walk = (i, acc, chosen, used) => {
@@ -65,7 +74,7 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
         if (ss.some((s) => used.has(s.id))) continue;
         let tot = acc, ex = 0;
         for (const s of ss) { tot = add(tot, mm(s)); ex += extra(s); }
-        const sc = score(tot, targets, ex + chosen.reduce((a, m) => a + extra(m), 0));
+        const sc = score(tot, targets, ex + chosen.reduce((a, m) => a + extra(m), 0) + sameCuisine(chosen));
         if (!best || sc < best.score) best = { score: sc, chosen: [...chosen], snacks: ss, totals: tot };
       }
       return;
@@ -79,9 +88,22 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
   };
   walk(0, base, [], new Set());
   if (!best) return null;
-  const out = best.chosen.map((m, i) => ({ slot: main[i], templateId: m.id, title: m.title, macros: mm(m), prep: m.prep }));
+  // Bigger or smaller eaters: templates are one portion, so scale the main meals when that lands
+  // closer to the day's targets (¾ to 2 portions, in quarter steps).
+  let scale = 1, totals = best.totals;
+  const mainTot = best.chosen.reduce((a, m) => add(a, mm(m)), { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, probiotic: 0 });
+  const withScale = (f) => { const t = { ...best.totals }; for (const k of Object.keys(t)) t[k] += mainTot[k] * (f - 1) * (k === 'probiotic' ? 0 : 1); return t; };
+  if (best.chosen.length && !Object.keys(fixed).length) {
+    let bestScore = score(totals, targets, 0);
+    for (const f of [0.75, 1.25, 1.5, 1.75, 2]) {
+      const t = withScale(f), sc = score(t, targets, 0);
+      if (sc < bestScore - 0.3) { bestScore = sc; scale = f; totals = t; }
+    }
+  }
+  const portion = (m) => (scale === 1 ? {} : { scale, title: `${m.title} (${scale}× portion)`, macros: mealMacros(m, foods, scale) });
+  const out = best.chosen.map((m, i) => ({ slot: main[i], templateId: m.id, title: m.title, macros: mm(m), prep: m.prep, ...portion(m) }));
   best.snacks.forEach((m) => out.push({ slot: 'snack', templateId: m.id, title: m.title, macros: mm(m), prep: m.prep }));
-  return { meals: out, totals: Object.fromEntries(Object.entries(best.totals).map(([k, v]) => [k, round(v, 1)])) };
+  return { meals: out, totals: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, round(v, 1)])) };
 }
 
 // Suggestions to close today's gaps, ranked.

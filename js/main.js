@@ -1,5 +1,7 @@
 // App shell: hash router, re-render on data changes (never while you're typing), sync status, theme.
 import * as store from './store.js';
+import { installConsentButtons } from './privacy.js';
+import './flows/install.js'; // listens for the browser's install prompt from the start
 import * as sync from './sync.js';
 import * as app from './app.js';
 import { today, addDays } from './lib/dates.js';
@@ -108,20 +110,23 @@ async function maintainPlan() {
 }
 
 async function boot() {
-  await store.init();
   applyTheme();
+  // Each person's data is encrypted until they sign in (views/gate.js).
+  await (await import('./views/gate.js')).run();
   buildChrome();
   if (!store.isPersistent()) toast('Private browsing? Data can’t be saved on this device.', { ms: 8000 });
-  navigator.storage?.persist?.().catch(() => {});
+  if (store.local('persistAsked')) navigator.storage?.persist?.().catch(() => {}); // only once the user has asked for it (setup step)
+  installConsentButtons();
   render({ enter: true });
   addEventListener('hashchange', () => render({ enter: true }));
   store.subscribe(() => scheduleRender());
   document.addEventListener('focusout', () => { if (pending) setTimeout(() => { if (pending && !typing()) { pending = false; render(); } }, 120); });
-  setInterval(() => { if (today() !== lastDay) { lastDay = today(); maintainPlan().then(() => render()); } }, 60000);
+  setInterval(() => { if (today() !== lastDay) { lastDay = today(); maintainPlan().then(() => render()); backupOnOpen(); } }, 60000);
   if (sync.config()?.token) { sync.startAutoSync(); await sync.syncNow({ reason: 'open' }).catch(() => {}); }
   else sync.startAutoSync();
   maintainPlan().catch((e) => console.error(e));
   devicesOnOpen();
+  backupOnOpen();
   if ('serviceWorker' in navigator && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
@@ -137,6 +142,21 @@ async function devicesOnOpen() {
     if (r && r.added + r.merged > 0) toast(`${r.added + r.merged} new activit${r.added + r.merged === 1 ? 'y' : 'ies'} from intervals.icu`);
   } catch (e) { console.warn(e); }
 }
+
+// Daily backup to the folder the user picked (computers), only if the browser still allows it.
+function backupOnOpen() {
+  import('./flows/backup.js').then((b) => b.autoBackup()).catch((e) => console.warn('backup', e));
+}
+
+// Desktop: drop activity files anywhere on the app to import them.
+const ACTIVITY_FILE = /\.(fit|gpx|tcx|zip|gz)$/i;
+addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.items || [])].some((i) => i.kind === 'file')) e.preventDefault(); });
+addEventListener('drop', async (e) => {
+  const files = [...(e.dataTransfer?.files || [])].filter((f) => ACTIVITY_FILE.test(f.name));
+  if (!files.length) return;
+  e.preventDefault();
+  if (store.profile()?.onboarded) (await import('./flows/import-ui.js')).importSheet({ files });
+});
 
 boot();
 export { render };

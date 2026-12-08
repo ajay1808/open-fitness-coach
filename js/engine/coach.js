@@ -71,7 +71,7 @@ export function dailyFeedback({ date, meals, targets, plan = [], workouts = [], 
     if (sweets >= 3) out.push({ tone: 'warning', text: `${sweets} sweets logged today. Pick the one you really want; the rest is habit.` });
     if (alcohol >= 2) out.push({ tone: 'nudge', text: `${alcohol} drinks: alcohol blunts recovery and sleep. Water between each next time.` });
     const prob = sc.checks.find((c) => c.key === 'probiotic');
-    if (!prob.ok && !partial) out.push({ tone: 'nudge', text: 'No live-culture food today. Yogurt with lunch is the easiest win.' });
+    if (prob && !prob.ok && !partial) out.push({ tone: 'nudge', text: 'No live-culture food today. Yogurt with lunch is the easiest win.' });
   }
   // Protein streak
   const streak = streakDays(history, (d) => d.proteinOk);

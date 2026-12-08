@@ -7,11 +7,14 @@ import { fetchWeather, fmtTemp, compass, wmoText, rankRoutes } from '../engine/w
 import { route, generateRoute, elevationGain, simplify, bearing, destination, lineLength, gpxFor, haversine } from '../engine/routing.js';
 import { html, icon, U, round, sheet, toast, busy, $, $$, loadScript, loadCss, download, seg, bindSegs, segVal, confirmSheet, formData } from '../ui.js';
 import { renderBrief, runHour } from '../flows/weather.js';
+import { allowed, askConsent, SERVICE_BY_ID } from '../privacy.js';
 
 export const title = 'Run';
 export const live = false; // owns its map; updates itself
 
 const ML = 'https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl';
+// Subresource Integrity: the browser refuses these files if unpkg ever serves different bytes.
+const ML_SRI = { js: 'sha384-5+cfbwT0iiub6VsQAdn6yz16nr6sDiQoHx6tm4O8OVYXHYOxcffFmCJBL0dgdvGp', css: 'sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK' };
 // OpenFreeMap: free vector tiles, no key. Dark style follows the app theme.
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
 const styleUrl = () => `https://tiles.openfreemap.org/styles/${isDark() ? 'fiord' : 'liberty'}`;
@@ -53,6 +56,7 @@ export function render(params) {
 async function loadWeather(root) {
   const loc = app.profile()?.location;
   if (!loc?.lat) { $('#hours', root).innerHTML = ''; $('#brief', root).innerHTML = '<div class="small muted">No location set.</div>'; return; }
+  if (!allowed('weather')) { $('#hours', root).innerHTML = ''; $('#brief', root).innerHTML = String(offCard('weather', 'Run weather')); return; }
   try { st.data = await fetchWeather(loc.lat, loc.lon); }
   catch (e) { $('#brief', root).innerHTML = String(html`<div class="small muted">Weather unavailable: ${e.message}</div>`); return; }
   drawHours(root); drawBrief(root); drawSaved(root);
@@ -85,12 +89,17 @@ function drawSaved(root) {
 }
 
 // ---------- map ----------
+// Shown instead of a feature whose outside service is off.
+const offCard = (id, what) => html`<div class="empty small"><p><b>${what} is off.</b> Turning it on ${SERVICE_BY_ID[id].sends.replace(/^the /, 'sends the ')} to ${SERVICE_BY_ID[id].who.split(' (')[0]}${id === 'maps' ? ' and others' : ''}.</p><button class="btn sm teal" data-act="allow" data-svc="${id}" type="button">Turn on</button></div>`;
+
 async function initMap(root) {
   const el = $('#map', root);
   const loc = app.profile()?.location;
+  if (!allowed('maps')) { el.innerHTML = String(offCard('maps', 'The map')); return; }
+  el.innerHTML = '';
   try {
-    loadCss(`${ML}.css`);
-    await loadScript(`${ML}.js`);
+    loadCss(`${ML}.css`, ML_SRI.css);
+    await loadScript(`${ML}.js`, ML_SRI.js);
   } catch { el.innerHTML = String(html`<div class="empty small"><p>Map couldn’t load (offline?). The loop generator still works.</p></div>`); return; }
   if (!el.isConnected) return;
   const center = loc?.lat ? [loc.lon, loc.lat] : [0, 20];
@@ -187,6 +196,8 @@ export function bind(root, params) {
     if (dr) { const r = store.get(dr.dataset.delRoute); if (await confirmSheet(`Delete route “${r.name}”?`, { ok: 'Delete', danger: true })) { await store.remove(r.id); drawSaved(root); } return; }
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act;
+    if (a === 'allow') { if (await askConsent(b.dataset.svc)) { if (b.dataset.svc === 'maps') initMap(root); else loadWeather(root); } return; }
+    if (a === 'gen' && !(await askConsent('maps'))) return;
     if (a === 'undo') { st.waypoints.pop(); await recompute(root); }
     if (a === 'clear') { st.waypoints = []; await recompute(root); st.map?.getSource?.('saved')?.setData(line([])); }
     if (a === 'save') saveSheet(root);

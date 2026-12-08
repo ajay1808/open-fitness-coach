@@ -1,6 +1,6 @@
 # Open Fitness Coach
 
-A free training and nutrition coach that runs in your browser and installs on your phone like an app. It builds a running and strength plan around **your** goal race, schedule, equipment, injuries, medicines and diet; plans meals from what's in your kitchen; checks the weather before every run; and tells you honestly how the week went. An optional AI coach (Claude, with your own API key) can read your logs, answer questions and change the plan for you.
+A free training and nutrition coach that runs in your browser and installs on your phone like an app. It builds a running and strength plan around **your** goal race, schedule, equipment, injuries, medicines and diet; plans meals from what's in your kitchen; checks the weather before every run; and tells you honestly how the week went. An optional AI coach team (Claude, OpenAI or Gemini, with your own API key) drafts your week, reads your logs, answers questions and changes the plan for you.
 
 **Open the app:** https://ajay1808.github.io/open-fitness-coach/
 
@@ -10,6 +10,7 @@ A free training and nutrition coach that runs in your browser and installs on yo
 
 | | |
 |---|---|
+| **Your week** | Tick the days you *could* train; the app (or your AI coach) picks which get a run, strength, sport or rest, within safe limits for your level: rest days every week, 3 runs a week for new runners, no strength the day before a long run or game, and never training every day. It says what it changed and why. |
 | **Plan** | Run plan for any distance from 5K to marathon, built back from your goal race: easy/hard balance, long-run build with cut-back weeks, taper, run-walk for returning runners. Two strength sessions a week with progressive overload. Field-sport prevention work. Warns you when the build is too short or too steep and suggests a later race. |
 | **Your constraints** | Training days and times, session length, gym or home equipment, health guardrails (healing wound, sensitive knees, low back, shoulder, recent sprain, posture work, or your own), and medicines. Blocked movements never appear in the plan, and phases relax on the dates you set. |
 | **Life happens** | Add a trip, illness, wedding or busy week: the plan moves hard sessions and long runs around it instead of piling them up after. |
@@ -17,24 +18,34 @@ A free training and nutrition coach that runs in your browser and installs on yo
 | **Run day** | Weather briefing from Open-Meteo: what to wear, how much to slow down for heat and humidity, the best time window, air quality, wind direction for the first half, and which saved route suits the conditions. Plan new routes (out-and-back or loop) on OpenStreetMap. |
 | **Progress** | Weight trend (smoothed, not daily noise), weekly running volume against the plan, training heatmap, current fitness (VDOT) and race-time predictions, honest weekly review. |
 | **Races** | Regional race lists with entry type, registration and qualification notes, plus "find races near me" with the AI coach. |
-| **Devices (optional)** | Import FIT / GPX / TCX files or a whole export .zip from Garmin, COROS, Polar, Suunto, Wahoo, Strava and others. Or connect a free intervals.icu account for automatic sync of activities, sleep, resting HR, HRV and weight. See [docs/DEVICES.md](docs/DEVICES.md). |
-| **AI coach (optional)** | Claude with tools: reads your data, logs meals and workouts, edits sessions, adds life events and races. Shows what every call cost and stops at your monthly budget. |
+| **Devices (optional)** | Three quick questions (your watch or app, your phone, what you already have) give you a step-by-step guide with buttons that open the right pages. Automatic sync through a free intervals.icu account (Garmin, Apple Watch, COROS, Polar, Suunto, Wahoo, Samsung, Fitbit, Amazfit, Huawei, Oura, WHOOP), Garmin's own Personal API through a job in your sync repository, or FIT / GPX / TCX / .zip files from any device. See [docs/DEVICES.md](docs/DEVICES.md). |
+| **Backups** | To iCloud Drive or Google Drive from the phone's share sheet, to a folder on your computer once a day (pick one inside iCloud Drive or Google Drive and it reaches the cloud by itself), or as a file. Optional passphrase encryption. |
+| **AI coach (optional)** | A small team with your own key from Claude (Anthropic), OpenAI or Gemini (Google): a lead coach hands each job to a training planner, nutritionist, logger, recovery specialist or race scout, each with only the tools and data it needs. It drafts your first week during setup, logs meals and workouts, moves sessions around life events and finds races. Every draft is re-checked by the app against safe limits. Shows what every call cost and stops at your monthly budget. |
 
-Everything except the AI coach works without an account, a key or a device.
+Everything except the AI coach works without a key or a device.
+
+## Made for everyone
+
+The plan, targets and meals come from your own answers: any goal (first 5K, marathon, weight loss, muscle, staying strong later in life, a field sport), any diet (omnivore, pescatarian, vegetarian, vegan, allergies, cuisines), your equipment, injuries and medicines. Nothing about any one person is a default. `node tools/personas.mjs` runs seven quite different made-up people through the whole engine, and the self-test checks each of them.
 
 ## Your data stays yours
 
-- Data lives **on your device** (IndexedDB). There is no server and no account.
+- Data lives **on your devices** (IndexedDB), **encrypted with your password**. You pick a user ID and password on first open; there is no server and no email, so nobody (us included) can read or reset it. Several people can share a device, each with their own encrypted profile. No analytics, no ads, no tracking.
+- **You're asked first.** Setup starts with a privacy step: weather, maps, barcode lookup and voice typing each say what they send and to whom, and stay off until you turn them on. The browser asks before location, camera or clipboard, only when you use them.
 - **Optional sync** to a **private** GitHub repository you own, so phone and laptop share data and you get full history. The app refuses public repositories. Your access token stays on the device that entered it.
-- The **AI coach** sends the data it needs for your question to Anthropic's API with **your** key. Nothing goes to Anthropic unless you use the coach. Anthropic's API terms apply.
-- Other services the app calls, only for the feature you're using: Open-Meteo (weather, air quality, elevation; your location), OpenStreetMap Nominatim (place search), OSRM / BRouter (routing), OpenFreeMap (map tiles), Open Food Facts (barcode lookup), intervals.icu (only if you connect it), Google Fonts and unpkg.com (fonts, map and barcode libraries).
-- Export a full JSON backup any time; erase everything from Settings → Data.
+- The **AI coach** sends the data each team member needs to the AI company whose key you added (Anthropic, OpenAI or Google), and nowhere else. Nothing is sent unless you use the coach. OpenAI calls are made with `store: false`.
+- **Backups** go where you choose, optionally encrypted. Keys and tokens are never in backups or synced data.
+- Fonts are self-hosted; map and scanner code from a CDN is pinned and checked with Subresource Integrity; a Content-Security-Policy limits the page to the hosts listed in [PRIVACY.md](PRIVACY.md).
+- Remove your profile from a device in **Settings → Backups**. Full details: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md).
 
 ## Install on your phone
 
-1. Open the app link in **Safari** (iPhone) or **Chrome** (Android).
-2. iPhone: Share → **Add to Home Screen**. Android: ⋮ → **Install app**.
-3. Go through the short setup: goal, schedule, equipment, health, diet. Change anything later in Settings.
+- **iPhone:** open the link in Safari, tap Share, then Add to Home Screen.
+- **Android:** open the link in Chrome, tap ⋮, then Install app (or Add to Home screen).
+
+The app shows these steps too (on the sign-in screen, on Today until you install it, and in Settings → About & install). Then create your profile (user ID and password) and go through the short setup: AI coach, privacy, you and your goal, your week, health and food, devices, and a first look at your week. Change anything later in Settings.
+
+**Already use it on another device?** There, open Settings → Account → **Add a device**. It makes a link sealed with your password (it carries your sync connection and AI key, never your data). Open it on the new device and sign in with the same user ID and password; your log then arrives through sync. Without sync, save a backup file and restore it on the new device.
 
 It works offline once installed; weather, maps and AI need a connection.
 
@@ -48,10 +59,11 @@ Data is stored as readable JSON, one record per line: `app-data/core.json` and `
 
 ### AI coach (optional)
 
-1. Get an API key at [platform.claude.com](https://platform.claude.com/) and add a little credit.
-2. In the app: Settings → AI coach → paste the key, pick a model and set a monthly budget.
+1. Get an API key from one of: [Claude (Anthropic)](https://platform.claude.com/), [OpenAI](https://platform.openai.com/api-keys) or [Gemini (Google AI Studio)](https://aistudio.google.com/apikey), and add a little credit where needed.
+2. Paste it in setup's first step, or later in Settings → AI coach. The app recognises which company it's from, checks it straight away (lists your models and sends one tiny test message, so a key without credit shows up now), and picks a main model and a cheaper one for food logging. Change them under *Models and prices*.
+3. Set a monthly budget if you like.
 
-Typical cost with Claude Opus 5.5: a few cents per question, more when it searches the web. A daily check-in habit usually lands around $5–15 a month; Sonnet or Haiku cost less. The app shows today's, this month's and all-time spend.
+Typical cost with Claude Opus 5.5: a few cents per question, more when it searches the web. A daily check-in habit usually lands around $5–15 a month; smaller models cost less. The app knows Claude's prices; for OpenAI and Gemini, enter your models' prices from their pricing pages to see dollars (without them it still counts tokens). The app shows today's, this month's and all-time spend.
 
 **No API key? Use Claude Code instead.** If you already pay for Claude, open your private data repo in Claude Code and let it act as your coach with the command-line tool below. No extra API cost.
 
@@ -61,9 +73,11 @@ Reads and edits the same data files the app syncs, with the same planning engine
 
 ```bash
 node open-fitness-coach/tools/fitctl.mjs summary --days 14
-node open-fitness-coach/tools/fitctl.mjs meal --slot lunch --text "dal, 2 rotis" --items '[{"name":"Dal","kcal":230,"protein":14,"carbs":30,"fat":6,"fiber":8}]'
+node open-fitness-coach/tools/fitctl.mjs meal --slot lunch --text "bean burrito bowl" --items '[{"name":"Burrito bowl","kcal":620,"protein":28,"carbs":85,"fat":18,"fiber":19}]'
 node open-fitness-coach/tools/fitctl.mjs event '{"title":"Work trip","start":"2027-01-12","end":"2027-01-15","type":"travel"}'
 node open-fitness-coach/tools/fitctl.mjs import ~/Downloads/export.zip
+GARMIN_TOKEN=… node open-fitness-coach/tools/fitctl.mjs garmin --days 7   # Garmin Personal API
+node open-fitness-coach/tools/fitctl.mjs garmin-workflow                  # the GitHub Action that runs it every 6 hours
 ```
 
 Run it with no arguments for the full list. Commit and push afterwards; the app picks the changes up on its next sync.
@@ -86,11 +100,13 @@ Training follows published coaching methods (Daniels' VDOT paces, polarized 80/2
 
 ## Contributing
 
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+
 Issues and pull requests are welcome, especially race lists for more regions, foods and store packs, translations, and guardrail templates reviewed by clinicians. Please never include personal health data in issues, tests or examples. `node tools/selftest.mjs` must pass.
 
 ## Credits
 
-Weather, air quality and elevation: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org/), rendered with [MapLibre GL JS](https://maplibre.org/). Routing: [OSRM](https://project-osrm.org/) (FOSSGIS server) and [BRouter](https://brouter.de/). Place search: [Nominatim](https://nominatim.org/). Food data: [USDA FoodData Central](https://fdc.nal.usda.gov/) and [Open Food Facts](https://world.openfoodfacts.org/) (ODbL). Barcode scanning: [ZXing](https://github.com/zxing-js/browser). Device sync: [intervals.icu](https://intervals.icu/). AI: [Anthropic](https://www.anthropic.com/) Claude, via the bundled [TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (MIT). Garmin and other brand names belong to their owners; this project is not affiliated with them.
+Weather, air quality and elevation: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org/), rendered with [MapLibre GL JS](https://maplibre.org/). Routing: [OSRM](https://project-osrm.org/) (FOSSGIS server) and [BRouter](https://brouter.de/). Place search: [Nominatim](https://nominatim.org/). Food data: [USDA FoodData Central](https://fdc.nal.usda.gov/) and [Open Food Facts](https://world.openfoodfacts.org/) (ODbL). Barcode scanning: [ZXing](https://github.com/zxing-js/browser). Device sync: [intervals.icu](https://intervals.icu/). AI: [Anthropic](https://www.anthropic.com/) Claude via the bundled [TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (MIT), the [OpenAI](https://platform.openai.com/docs/api-reference/responses) Responses API, or the [Gemini](https://ai.google.dev/api) API, with your own key. Garmin and other brand names belong to their owners; this project is not affiliated with them.
 
 ## License
 

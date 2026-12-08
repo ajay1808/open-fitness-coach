@@ -9,6 +9,7 @@ import { currentVdot, trainingPaces } from './engine/paces.js';
 import { planDay } from './engine/mealplan.js';
 import { itemTotals } from './engine/nutrition.js';
 import { TEMPLATE_BY_ID } from './data/guardrails.js';
+import { weekLimits } from './engine/week.js';
 
 export const profile = () => store.get('profile');
 export const prefs = () => store.prefs();
@@ -77,7 +78,7 @@ export async function regeneratePlan({ from = today(), reason = 'manual' } = {})
   }).filter((s) => !same(s, store.get(s.id))); // unchanged sessions aren't rewritten: quieter sync and git history
   for (const s of existing) if (!keep.has(s.id) && !newIds.has(s.id)) await store.remove(s.id);
   await store.putMany(puts);
-  await store.put({ id: 'planmeta', kind: 'planmeta', generatedAt: new Date().toISOString(), from, reason, warnings: meta.warnings, phases: meta.phases, peakLong: meta.peakLong ?? null, race: meta.race ? { id: meta.race.id, name: meta.race.name, date: meta.race.date } : null });
+  await store.put({ id: 'planmeta', kind: 'planmeta', generatedAt: new Date().toISOString(), from, reason, warnings: meta.warnings, notes: meta.notes || [], week: meta.schedule ? { runDays: meta.schedule.runDays, longRunDay: meta.schedule.longRunDay, strengthDays: meta.schedule.strengthDays, mobilityDays: meta.schedule.mobilityDays } : null, phases: meta.phases, peakLong: meta.peakLong ?? null, race: meta.race ? { id: meta.race.id, name: meta.race.name, date: meta.race.date } : null });
   return meta;
 }
 
@@ -98,6 +99,16 @@ export async function editSession({ date, sessionType = 'any', action, toDate, t
     return store.put({ ...s, id: `${s.id.replace(s.date, toDate)}-m`, date: toDate, status: 'planned', locked: true, source: 'user', notes: [...(s.notes || []), `Moved from ${date}${reason ? `: ${reason}` : ''}`] });
   }
   return store.put({ ...s, type: newType || s.type, subtype: undefined, title: title || s.title, subtitle: details || s.subtitle, exercises: [], locked: true, source: 'coach', notes: reason ? [reason] : [] });
+}
+
+export async function saveProfilePatch(patch) { const p = profile(); return store.put({ ...p, ...patch }); }
+
+// Which days get what. by: 'ai' (the coach), 'user' (Settings) or 'auto' (from the days they're free).
+export async function setWeek({ runDays = [], longRunDay = -1, strengthDays = [], mobilityDays = [] }, by = 'user') {
+  const p = profile();
+  const schedule = { ...(p.schedule || {}), mode: 'custom', by, runDays, longRunDay: longRunDay >= 0 ? longRunDay : null, strengthDays, mobilityDays };
+  await store.put({ ...p, schedule });
+  return regeneratePlan({ reason: `week set by ${by}` });
 }
 
 // ---------- logging ----------
@@ -173,6 +184,8 @@ export function aiContext() {
       metrics: store.between('metric', addDays(t, -13), t).map(slim),
     },
     planWarnings: planMeta()?.warnings || [],
+    week: { ...(planMeta()?.week || {}), limits: weekLimits(p, history(), { hasRace: !!goalRace() }), availableDays: p.schedule?.availableDays || null },
+    history: history(),
   };
 }
 
@@ -205,6 +218,19 @@ export function aiHandlers() {
       return { ok: true };
     },
     save_coach_note: async ({ date, text }) => { await store.put({ kind: 'coachnote', date: date || today(), text, source: 'ai' }); return { ok: true }; },
+    // The week an AI planner asks for is checked against the same safe limits (engine/week.js).
+    set_week: async (w) => { const meta = await setWeek(w, 'ai'); return { ok: true, kept: meta?.schedule && { runDays: meta.schedule.runDays, longRunDay: meta.schedule.longRunDay, strengthDays: meta.schedule.strengthDays, mobilityDays: meta.schedule.mobilityDays }, notes: meta?.notes, warnings: meta?.warnings }; },
+    log_checkin: async ({ date, weightKg, sleepH, energy, soreness, waterL, note }) => {
+      const patch = Object.fromEntries(Object.entries({ weightKg, sleepH, energy, soreness, waterL }).filter(([, v]) => v));
+      if (note) patch.note = note;
+      await saveMetric(date || today(), patch);
+      return { ok: true, saved: patch };
+    },
+    meal_ideas: async ({ date }) => {
+      const mp = mealPlanFor(date || today());
+      return mp ? { targets: mp.targets, meals: (mp.meals || []).map((m) => ({ slot: m.slot, title: m.title, kcal: Math.round(m.kcal || m.totals?.kcal || 0), protein: Math.round(m.protein || m.totals?.protein || 0) })), totals: mp.totals } : { meals: [], note: 'No meal plan possible with the current diet settings.' };
+    },
+    search_races: async (q) => { const { findRaces } = await import('./ai.js'); const r = await findRaces(q); return r.races; },
   };
 }
 

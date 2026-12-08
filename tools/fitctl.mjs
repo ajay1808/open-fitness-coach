@@ -12,6 +12,8 @@
 //   node open-fitness-coach/tools/fitctl.mjs event '<json>'       (life event: trip, illness...; replans)
 //   node open-fitness-coach/tools/fitctl.mjs replan [--from D] [--reason "..."]
 //   node open-fitness-coach/tools/fitctl.mjs import <file.fit|export.zip ...> [--since D]
+//   GARMIN_TOKEN=... node open-fitness-coach/tools/fitctl.mjs garmin [--days 3]   (Garmin Personal API)
+//   node open-fitness-coach/tools/fitctl.mjs garmin-workflow [--repo owner/open-fitness-coach]   (prints the GitHub Action)
 //   node open-fitness-coach/tools/fitctl.mjs validate
 //
 // Options: --data <dir> (default ./app-data). Every write sets updatedAt, so the newest edit wins on sync.
@@ -57,6 +59,10 @@ const out = (x) => console.log(typeof x === 'string' ? x : JSON.stringify(x, nul
 const slim = ({ updatedAt, track, ...r }) => r;
 
 async function main() {
+  if (cmd === 'garmin-workflow') { // needs no data
+    const [{ garminWorkflow }, { APP_REPO }] = await Promise.all([import('../js/flows/garmin.js'), import('../js/config.js')]);
+    return out(garminWorkflow({ appRepo: flag('repo', APP_REPO), dataDir: flag('data', 'app-data') }));
+  }
   await load();
   switch (cmd) {
     case 'summary': {
@@ -108,6 +114,13 @@ async function main() {
       const files = rest.map((f) => new File([fs.readFileSync(f)], path.basename(f)));
       const r = await readFiles(files, { since });
       out({ found: r.workouts.length, errors: r.errors, ...(await saveImported(r.workouts)) });
+      break;
+    }
+    case 'garmin': {
+      const { syncGarmin } = await import('../js/flows/garmin.js');
+      if (flag('token')) console.error('note: prefer the GARMIN_TOKEN environment variable; command-line flags end up in shell history');
+      const r = await syncGarmin({ token: process.env.GARMIN_TOKEN || flag('token'), days: Number(flag('days', 3)), log: (m) => console.error(m) });
+      out(r);
       break;
     }
     case 'validate': {

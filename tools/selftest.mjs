@@ -17,7 +17,9 @@ import { readiness, weeklyReview } from '../js/engine/coach.js';
 import { addDays } from '../js/lib/dates.js';
 import { fitActivity } from '../js/lib/fit.js';
 import { unzip, gunzip } from '../js/lib/unzip.js';
-import { makeFit } from './fixtures/make-fit.mjs';
+import { makeFit, makeZip } from './fixtures/make-fit.mjs';
+import * as store from '../js/store.js';
+import { MEAL_BY_ID } from '../js/data/meals.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let pass = 0, fail = 0;
@@ -149,12 +151,335 @@ await test('gzip and zip exports', async () => {
   eq(got, [['a.fit', fit.length], ['b/c.fit', fit.length]]);
 });
 
+await test('Garmin Personal API: FIT download, summary fallback, wellness', async () => {
+  const { syncGarmin } = await import('../js/flows/garmin.js');
+  const zip = makeZip([['111_ACTIVITY.fit', makeFit()]]);
+  const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, opt) => {
+    seen.push(opt.headers.Authorization);
+    const u = String(url);
+    if (u.includes('/activities/search/')) return json(u.includes('start=0') ? [
+      { activityId: 111, activityName: 'Morning Run', startTimeLocal: '2026-12-03 13:05:00', startTimeGMT: '2026-12-03 18:05:00', activityType: { typeKey: 'running' }, distance: 3000, duration: 1050, movingDuration: 1020 },
+      { activityId: 222, activityName: 'Gym', startTimeLocal: '2026-12-04 18:00:00', startTimeGMT: '2026-12-04 23:00:00', beginTimestamp: Date.UTC(2026, 11, 4, 23), activityType: { typeKey: 'strength_training' }, distance: 0, duration: 2400, averageHR: 110 },
+    ] : []);
+    if (u.endsWith('/files/activity/111')) return new Response(zip, { status: 200 });
+    if (u.includes('/files/activity/')) return new Response('', { status: 404 });
+    if (u.includes('dailysummaries')) return json({ data: [{ calendarDate: '2026-12-03', heartRate: { restingValue: 52 }, movement: { steps: { value: 9000 } } }] });
+    if (u.includes('dailySleepSummariesByDate')) return json([{ calendarDate: '2026-12-03', sleepTimeSeconds: 27000, sleepScores: { overall: { value: 81 } } }]);
+    if (u.includes('/hrv/daily/')) return json({ hrvSummaries: [{ calendarDate: '2026-12-03', lastNightAvg: 61 }] });
+    if (u.includes('/weight/range/')) return json({ dailyWeightSummaries: [{ summaryDate: '2026-12-03', latestWeight: { weight: 72.4 } }] });
+    return new Response('', { status: 404 });
+  };
+  try {
+    const r = await syncGarmin({ token: 't0k', days: 10 });
+    eq([r.activities, r.fromFit, r.added, r.wellness], [2, 1, 2, 1]);
+    ok(seen.every((h) => h === 'Bearer t0k'), 'bearer header');
+    const ws = store.all('workout').filter((w) => w.source === 'garmin').sort((a, b) => a.date.localeCompare(b.date));
+    eq(ws.map((w) => [w.date, w.time, w.type, w.run?.distKm ?? null, w.durationMin, w.externalId, (w.track || []).length >= 2]), [['2026-12-03', '13:05', 'run', 3, 17, 'garmin-111', true], ['2026-12-04', '18:00', 'strength', null, 40, 'garmin-222', false]]);
+    const m = store.all('metric').find((x) => x.date === '2026-12-03');
+    eq([m.restingHr, m.steps, m.sleepH, m.sleepScore, m.hrv, m.weightKg], [52, 9000, 7.5, 81, 61, 72.4]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+console.log('personas (tools/personas.mjs)');
+{
+  const { PERSONAS, runPersona } = await import('./personas.mjs');
+  const runs = Object.fromEntries(PERSONAS.map((p) => [p.id, runPersona(p)]));
+  for (const r of Object.values(runs)) {
+    await test(`persona ${r.x.id}: guardrails, diet, equipment, calories`, () => {
+      eq(r.blocked, [], 'exercises against a guardrail:');
+      eq(r.dietBreaks, [], 'foods against the diet:');
+      eq([...new Set(r.equipmentMisses)], [], 'exercises needing missing equipment:');
+      ok(r.day, 'a meal plan exists');
+      const [lo, hi] = r.targets.training.kcal;
+      ok(r.day.totals.kcal >= lo * 0.9 && r.day.totals.kcal <= hi * 1.1, `meal plan ${r.day.totals.kcal} kcal vs ${lo}–${hi}`);
+      ok(r.day.totals.protein >= r.targets.training.protein[0] * 0.95, `protein ${r.day.totals.protein} vs ${r.targets.training.protein[0]}`);
+      ok(r.guide.length >= 2, 'device guide');
+    });
+  }
+  await test('personas: plans fit each goal, not one person’s', () => {
+    eq(runs.muscle.byType.run || 0, 0, 'no runs for a lifter:');
+    eq(runs['weight-loss'].byType.run || 0, 0, 'no runs when no run days:');
+    ok(runs.marathoner.meta.warnings.length === 0, `experienced marathoner gets no build warning: ${runs.marathoner.meta.warnings}`);
+    ok(runs.marathoner.firstWeek.filter((s) => s.subtype === 'easy').every((s) => s.targets.durationMin >= 40), 'experienced easy runs ≥ 40 min');
+    ok(runs['first-5k'].longs[0] <= 4 && runs['first-5k'].firstWeek.every((s) => !s.targets?.durationMin || s.targets.durationMin <= 30), 'beginner starts small');
+    ok(runs['first-5k'].meta.warnings.length === 0, `beginner 5K over 12 weeks needs no warning: ${runs['first-5k'].meta.warnings}`);
+    const wl = runs['weight-loss'].targets.training.protein;
+    ok(wl[1] <= 180, `protein follows lean mass at BMI 31, got ${wl}`);
+    ok(runs.older.targets.training.protein[1] <= 1.8 * 70 + 1, 'maintenance protein 1.4–1.8 g/kg');
+    ok(runs.muscle.targets.training.kcal[0] > runs.older.targets.training.kcal[1], 'gain eats more');
+    const lifts = runs.muscle.firstWeek.filter((s) => s.type === 'strength').map((s) => s.title);
+    ok(new Set(lifts).size >= 2 && lifts.filter((t) => /upper/.test(t)).length <= 2, `strength days rotate: ${lifts}`);
+    ok(runs.footballer.sessions.filter((s) => s.type === 'sport' && s.date < '2027-01-25').every((s) => !/game/.test(s.title) || /no slide/.test(s.subtitle)), 'no full games in the first weeks after a sprain');
+    const cuisines = new Set(Object.values(runs).flatMap((r) => r.day.meals.map((m) => MEAL_BY_ID[m.templateId]?.cuisine)).filter((c) => c && c !== 'any'));
+    ok(cuisines.size >= 3, `meal plans mix cuisines across people: ${[...cuisines]}`);
+  });
+}
+
+console.log('backups');
+await test('backup: encrypted round trip, wrong passphrase, restore merges newest', async () => {
+  const bk = await import('../js/flows/backup.js');
+  await store.put({ id: 'note-bk', kind: 'note', date: '2026-12-05', text: 'backup me' });
+  const plain = await bk.makeBackup();
+  ok(/^open-fitness-coach-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(plain.name), plain.name);
+  ok(!plain.text.includes('sk-ant') && !plain.text.includes('github_pat'), 'no secrets');
+  await bk.setPassphrase('correct horse battery');
+  const enc = await bk.makeBackup();
+  ok(enc.encrypted && enc.name.endsWith('.encrypted.json') && !enc.text.includes('backup me'), 'encrypted, unreadable');
+  let msg = '';
+  try { await bk.readBackup(enc.text, async () => 'wrong one'); } catch (e) { msg = e.message; }
+  ok(/Wrong passphrase/.test(msg), `wrong passphrase: ${msg}`);
+  const j = await bk.readBackup(enc.text, async () => 'correct horse battery');
+  ok(j.records.some((r) => r.id === 'note-bk'), 'decrypted');
+  eq(await bk.readBackup(enc.text, async () => null), null, 'cancel');
+  // Restore never overwrites a newer local edit.
+  await store.put({ ...store.get('note-bk'), text: 'edited later' });
+  await bk.restore(j);
+  eq(store.get('note-bk').text, 'edited later');
+  await bk.setPassphrase(null);
+  ok(!(await bk.makeBackup()).encrypted, 'passphrase off');
+});
+
+await test('backup: folder keeps the newest 30 of its own files only', async () => {
+  const bk = await import('../js/flows/backup.js');
+  const files = new Map([['notes.txt', ''], ...Array.from({ length: 31 }, (_, i) => [`open-fitness-coach-2026-01-${String(i + 1).padStart(2, '0')}-0800.json`, ''])]);
+  const dir = { name: 'iCloud Drive/Backups', queryPermission: async () => 'granted',
+    getFileHandle: async (n) => ({ createWritable: async () => ({ write: async (b) => files.set(n, await b.text()), close: async () => {} }) }),
+    async *entries() { for (const n of [...files.keys()]) yield [n, { kind: 'file' }]; },
+    removeEntry: async (n) => files.delete(n) };
+  const b = await bk.backupToFolder(dir);
+  ok(files.has(b.name) && files.has('notes.txt'), 'new backup and unrelated file kept');
+  eq([...files.keys()].filter((n) => n.startsWith('open-fitness-coach-')).length, 30);
+  ok(!files.has('open-fitness-coach-2026-01-01-0800.json') && !files.has('open-fitness-coach-2026-01-02-0800.json'), 'oldest removed');
+  eq(bk.lastBackup().where, 'iCloud Drive/Backups');
+});
+
+await test('backup: Google Drive upload, folder reuse, trash beyond 30', async () => {
+  const bk = await import('../js/flows/backup.js');
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const list = Array.from({ length: 31 }, (_, i) => ({ id: `f${i}`, name: `open-fitness-coach-2026-02-${String(28 - (i % 28)).padStart(2, '0')}-${String(1000 + i)}.json` }));
+  globalThis.fetch = async (url, opt = {}) => {
+    const u = String(url); calls.push([opt.method || 'GET', u.replace('https://www.googleapis.com', '').split('?')[0], opt.headers?.Authorization]);
+    const j = (o) => new Response(JSON.stringify(o), { status: 200 });
+    if (u.includes('/upload/')) { ok(/multipart\/related; boundary=/.test(opt.headers['Content-Type']) && opt.body.includes('"parents":["fold1"]'), 'multipart with parent'); return j({ id: 'new' }); }
+    if (u.includes('mimeType')) return j({ files: [{ id: 'fold1' }] });
+    if (u.includes('in+parents') || u.includes('in%20parents')) return j({ files: [{ id: 'new', name: 'open-fitness-coach-2026-03-01-0900.json' }, ...list] });
+    if (opt.method === 'PATCH') { ok(opt.body === '{"trashed":true}', 'trash, not delete'); return j({}); }
+    return j({ id: 'fold1', trashed: false });
+  };
+  try {
+    bk._setDriveTokenForTests('ya29.test');
+    await bk.backupToDrive();
+    ok(calls.every((c) => c[2] === 'Bearer ya29.test'), 'bearer');
+    eq(calls.filter((c) => c[0] === 'PATCH').length, 2, 'trashed beyond 30:');
+    ok(!calls.some((c) => c[0] === 'DELETE'), 'never deletes');
+    eq(bk.lastBackup().where, 'Google Drive');
+  } finally { globalThis.fetch = realFetch; bk._setDriveTokenForTests(null); }
+});
+
+await test('device guide: Garmin direct needs GitHub, facts on every connection', async () => {
+  const { buildGuide } = await import('../js/data/devices.js');
+  const withGh = buildGuide({ trackers: ['garmin'], phone: 'android', accounts: ['github'] });
+  const g = withGh.find((s) => s.id === 'garmin-direct');
+  ok(g && g.steps.some((x) => x.act === 'gh-workflow') && g.facts.length >= 3, 'garmin direct section');
+  const noGh = buildGuide({ trackers: ['garmin'], phone: 'android', accounts: [] });
+  ok(!noGh.some((s) => s.id === 'garmin-direct') && /GitHub/.test(noGh[0].note), 'hint to tick GitHub');
+  for (const s of withGh.filter((x) => ['auto', 'coach', 'sync', 'garmin'].includes(x.kind))) ok(s.facts?.length, `facts for ${s.id}`);
+  const { garminWorkflow } = await import('../js/flows/garmin.js');
+  const y = garminWorkflow({ appRepo: 'someone/fork', dataDir: 'data/' });
+  ok(y.includes('repository: someone/fork') && y.includes('--data "data"') && y.includes('git add "data"') && y.includes('secrets.GARMIN_TOKEN'), 'workflow uses repo and folder');
+});
+
+
+console.log('daily feedback');
+{
+  const { dailyFeedback } = await import('../js/engine/coach.js');
+  await test('food feedback works without a probiotic target', () => {
+    const t = dailyTargets(profile({}), { date: '2026-12-07' });
+    const meal = { kind: 'meal', date: '2026-12-07', slot: 'breakfast', items: [], totals: { kcal: 450, protein: 28, carbs: 50, fat: 14, fiber: 8 } };
+    for (const partial of [true, false]) {
+      const out = dailyFeedback({ date: '2026-12-07', meals: [meal], targets: { ...t, probiotic: 0 }, plan: [], workouts: [], metric: null, history: [], partial });
+      ok(Array.isArray(out.messages), 'returns feedback');
+    }
+  });
+}
+
+console.log('week shape (engine/week.js)');
+{
+  const { shapeWeek } = await import('../js/engine/week.js');
+  const all = [0, 1, 2, 3, 4, 5, 6];
+  const runs = (o, hist = {}) => shapeWeek({ ...profile(o), sports: o.sports || [] }, hist, {});
+  await test('every day ticked never means training every day', () => {
+    const w = runs({ schedule: { runDays: all, longRunDay: 6, strengthDays: all, sportDays: [], mobilityDays: all } });
+    ok(w.schedule.runDays.length <= 3, `new runner gets ≤3 runs, got ${w.schedule.runDays}`);
+    ok(w.rest.length >= 2, 'two rest days for a new runner');
+    ok(w.notes.some((n) => /run days/.test(n)), 'says what it changed');
+  });
+  await test('auto week: picks days from free days, by level', () => {
+    const exp = runs({ schedule: { mode: 'auto', availableDays: all } }, { longestRecentKm: 24, vdot: 48 });
+    ok(exp.schedule.runDays.length === 5 && exp.rest.length >= 1, `experienced: 5 runs + rest, got ${exp.schedule.runDays}`);
+    const lifter = runs({ schedule: { mode: 'auto', availableDays: all }, focus: ['strength'], bodyGoal: 'gain' });
+    eq(lifter.schedule.runDays, [], 'strength-only: no runs');
+    ok(lifter.schedule.strengthDays.length === 4, 'four strength days');
+    const few = runs({ schedule: { mode: 'auto', availableDays: [1, 3, 6] } }, { longestRecentKm: 8 });
+    ok([...few.schedule.runDays, ...few.schedule.strengthDays].every((d) => [1, 3, 6].includes(d)), 'only free days used');
+  });
+  await test('games count as hard days; long run not after a game', () => {
+    const w = runs({ schedule: { mode: 'auto', availableDays: all }, sports: [{ name: 'Football', days: [3, 6], active: true }] }, { longestRecentKm: 6 });
+    ok(w.schedule.runDays.length <= 2, 'fewer runs with two games');
+    ok(![4, 0].includes(w.schedule.longRunDay), `long run not the day after a game (got ${w.schedule.longRunDay})`);
+    const sun = runs({ schedule: { mode: 'auto', availableDays: all, longRunDay: 6 }, sports: [{ name: 'Football', days: [0], active: true }] }, { longestRecentKm: 3 });
+    ok(![6, 1].includes(sun.schedule.longRunDay), `long run not next to a Sunday game (got ${sun.schedule.longRunDay})`);
+    const sd = sun.schedule.strengthDays;
+    ok(!sd.some((d) => sd.includes((d + 1) % 7)), `no strength two days running (got ${sd})`);
+    ok(!sun.rest.some((d) => [...sun.schedule.runDays, ...sd, 0].includes(d)), `rest days are free of sessions (rest ${sun.rest})`);
+    ok(!w.schedule.strengthDays.some((d) => [2, 5].includes(d)), 'no strength the day before a game');
+  });
+  await test('a sensible custom week is kept exactly', () => {
+    const w = runs({});
+    eq([w.schedule.runDays, w.schedule.strengthDays, w.schedule.longRunDay, w.notes], [[2, 4, 6], [1, 4], 6, []]);
+  });
+  await test('an AI-drafted week gets the same limits (no doubles for a new runner)', () => {
+    const w = runs({ schedule: { mode: 'custom', by: 'ai', runDays: [1, 3, 5, 6], longRunDay: 6, strengthDays: [1, 3, 5], mobilityDays: [] } });
+    ok(w.schedule.runDays.length <= 3, `≤3 runs, got ${w.schedule.runDays}`);
+    ok(!w.schedule.strengthDays.some((d) => w.schedule.runDays.includes(d)), `no run + strength days, got runs ${w.schedule.runDays} strength ${w.schedule.strengthDays}`);
+    ok(w.notes.some((n) => /^Your coach picked/.test(n)), 'notes say the coach picked them');
+  });
+}
+
+console.log('accounts: password encryption (lib/crypto.js)');
+{
+  const c = await import('../js/lib/crypto.js');
+  await test('data key wraps with a password; wrong password fails; sealed links round-trip', async () => {
+    const salt = c.random(16);
+    const kek = await c.passwordKey('correct horse battery', salt, 1000);
+    const dk = await c.newDataKey();
+    const w = await c.wrap(dk, kek);
+    const key = await c.unwrap(w, await c.passwordKey('correct horse battery', salt, 1000));
+    const box = await c.encryptJson(key, { hello: 'world' });
+    eq(await c.decryptJson(key, box), { hello: 'world' });
+    let wrong = false;
+    try { await c.unwrap(w, await c.passwordKey('wrong password!', salt, 1000)); } catch { wrong = true; }
+    ok(wrong, 'wrong password must not unwrap');
+    const sealed = await c.sealWithPassword({ token: 't' }, 'pw-12345678');
+    eq(await c.openWithPassword(sealed, 'pw-12345678'), { token: 't' });
+    let bad = false;
+    try { await c.openWithPassword(sealed, 'nope-1234567'); } catch { bad = true; }
+    ok(bad, 'sealed payload needs the password');
+    ok(!JSON.stringify(sealed).includes('"t"'), 'nothing readable in the sealed box');
+  });
+}
+
+console.log('AI providers and coach team (mocked APIs)');
+{
+  const ai = await import('../js/ai.js');
+  const app = await import('../js/app.js');
+  const realFetch = globalThis.fetch;
+  const reply = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
+  const reset = async () => { await store.wipe(); store.setLocal('aiKeys', null); store.setLocal('aiProvider', null); store.setLocal('aiModels', null); await store.put(profile({ onboarded: true })); };
+  const isLead = (sys) => /lead coach/.test(sys);
+
+  await test('OpenAI: key check, lead coach hands a meal to the logger, tool results round-trip', async () => {
+    await reset();
+    const bodies = [];
+    globalThis.fetch = async (url, opt = {}) => {
+      const u = String(url);
+      ok(opt.headers.authorization === 'Bearer sk-test-0123456789abcdefghij', 'bearer key');
+      if (u.endsWith('/v1/models')) return reply({ data: [{ id: 'gpt-9-astra', created: 2 }, { id: 'gpt-9-mini', created: 2 }, { id: 'gpt-8', created: 1 }, { id: 'text-embedding-9', created: 3 }, { id: 'gpt-9-astra-2026-11-01', created: 2 }] });
+      const b = JSON.parse(opt.body); bodies.push(b);
+      ok(b.store === false, 'nothing stored at OpenAI');
+      const outputs = b.input.filter((x) => x.type === 'function_call_output');
+      const usage = { input_tokens: 1000, output_tokens: 100, input_tokens_details: { cached_tokens: 200 } };
+      if (/Say hello/.test(JSON.stringify(b.input))) return reply({ model: b.model, status: 'completed', output: [{ type: 'message', id: 'm0', content: [{ type: 'output_text', text: 'Welcome aboard.' }] }], usage });
+      if (isLead(b.instructions)) {
+        ok(b.tools.some((t) => t.name === 'ask_team' && t.strict && t.parameters.required.includes('member')), 'lead has ask_team');
+        ok(!b.tools.some((t) => t.name === 'log_meal'), 'lead cannot log meals itself');
+        if (!outputs.length) return reply({ model: b.model, output: [{ type: 'reasoning', id: 'rs1', encrypted_content: 'xyz', summary: [] }, { type: 'function_call', call_id: 'call_1', name: 'ask_team', arguments: JSON.stringify({ member: 'logger', task: 'Log lunch: bean burrito bowl' }) }], usage });
+        ok(b.input.some((x) => x.type === 'reasoning' && x.encrypted_content === 'xyz'), 'reasoning item passed back');
+        ok(outputs[0].call_id === 'call_1' && /Logged/.test(outputs[0].output), 'report returned to lead');
+        return reply({ model: b.model, output: [{ type: 'message', id: 'm9', content: [{ type: 'output_text', text: 'Logged your lunch. Aim for 40 g protein at dinner.' }] }], usage });
+      }
+      ok(/logger/.test(b.instructions), 'specialist gets its own instructions');
+      eq(b.tools.map((t) => t.name).sort(), ['get_data', 'log_checkin', 'log_meal', 'log_workout'], 'logger tools');
+      ok(b.model === 'gpt-9-mini', 'logger uses the quick model');
+      if (!outputs.length) return reply({ model: b.model, output: [{ type: 'function_call', call_id: 'call_2', name: 'log_meal', arguments: JSON.stringify({ date: '2026-12-07', slot: 'lunch', description: 'bean burrito bowl', items: [{ name: 'burrito bowl', kcal: 650, protein: 28, carbs: 80, fat: 20, fiber: 15, probiotic: false }] }) }], usage });
+      return reply({ model: b.model, output: [{ type: 'message', id: 'm2', content: [{ type: 'output_text', text: 'Logged lunch: burrito bowl, 650 kcal.' }] }], usage });
+    };
+    try {
+      const r = await ai.connectKey('sk-test-0123456789abcdefghij');
+      eq([r.provider, r.models.main, r.models.quick], ['openai', 'gpt-9-astra', 'gpt-9-mini'], 'defaults from the model list');
+      ai.setPrice('gpt-9-astra', { in: 2, out: 10 });
+      const steps = [];
+      const out = await ai.coachChat({ history: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello' }], userText: 'Had a bean burrito bowl for lunch', ctx: app.aiContext(), handlers: app.aiHandlers(), onStep: (s) => steps.push(s) });
+      ok(/Logged your lunch/.test(out.text), 'final reply');
+      eq(store.all('meal').map((m) => m.text), ['bean burrito bowl'], 'meal logged by the logger');
+      ok(steps.some((s) => s.type === 'member' && s.who === 'Logger') && steps.some((s) => s.type === 'tool' && s.who === 'Logger' && s.name === 'log_meal'), 'steps show who did what');
+      ok(bodies[0].input[0].role === 'user' && bodies[0].input[1].role === 'assistant', 'earlier chat passed as text');
+      const s = ai.spend();
+      ok(s.unpriced >= 1 && s.unpricedModels.includes('gpt-9-mini'), 'unpriced model counted, not guessed');
+      ok(s.month > 0, 'priced model costed');
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  await test('Gemini: schema cleaned, function calls and thought signatures round-trip', async () => {
+    await reset();
+    let sawSignature = false;
+    globalThis.fetch = async (url, opt = {}) => {
+      const u = String(url);
+      ok(opt.headers['x-goog-api-key'] === 'AIzaTest0123456789abcdefghijklmnop', 'key header, not URL');
+      ok(!u.includes('key='), 'key never in the URL');
+      if (u.includes('/models?')) return reply({ models: [{ name: 'models/gemini-9-pro', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-9-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-9-flash-lite', supportedGenerationMethods: ['generateContent'] }, { name: 'models/text-embedding-9', supportedGenerationMethods: ['embedContent'] }] });
+      const b = JSON.parse(opt.body);
+      ok(!JSON.stringify(b.tools || []).includes('additionalProperties'), 'no additionalProperties for Gemini');
+      const usageMetadata = { promptTokenCount: 900, candidatesTokenCount: 80, thoughtsTokenCount: 40 };
+      const sys = b.systemInstruction.parts[0].text;
+      const responses = b.contents.flatMap((c) => c.parts).filter((p) => p.functionResponse);
+      if (isLead(sys)) {
+        if (!responses.length) return reply({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'ask_team', args: { member: 'planner', task: 'Move Saturday long run to Sunday' } }, thoughtSignature: 'sig-1' }] }, finishReason: 'STOP' }], usageMetadata });
+        sawSignature = b.contents.some((c) => c.role === 'model' && c.parts.some((p) => p.thoughtSignature === 'sig-1'));
+        ok(responses[0].functionResponse.name === 'ask_team', 'function response named');
+        return reply({ candidates: [{ content: { role: 'model', parts: [{ text: 'Done: long run is on Sunday.' }] }, finishReason: 'STOP' }], usageMetadata });
+      }
+      ok(/training planner/.test(sys), 'planner instructions');
+      const names = b.tools[0].functionDeclarations.map((f) => f.name).sort();
+      eq(names, ['add_life_event', 'edit_session', 'get_data', 'set_week', 'upsert_race'], 'planner tools');
+      if (!responses.length) return reply({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'set_week', args: { runDays: [0, 1, 2, 3, 4, 5, 6], longRunDay: 0, strengthDays: [0, 1, 2, 3, 4, 5, 6], mobilityDays: [], reason: 'user asked' } } }] }, finishReason: 'STOP' }], usageMetadata });
+      const kept = responses[0].functionResponse.response.result;
+      ok(/"notes"/.test(kept), 'planner told what the app kept');
+      return reply({ candidates: [{ content: { role: 'model', parts: [{ text: 'Moved it; kept your rest days.' }] }, finishReason: 'STOP' }], usageMetadata });
+    };
+    try {
+      const r = await ai.connectKey('AIzaTest0123456789abcdefghijklmnop');
+      eq([r.provider, r.models.main, r.models.quick], ['gemini', 'gemini-9-pro', 'gemini-9-flash']);
+      const out = await ai.coachChat({ userText: 'Move my long run to Sunday', ctx: app.aiContext(), handlers: app.aiHandlers() });
+      ok(/Sunday/.test(out.text), 'final reply');
+      ok(sawSignature, 'thought signature sent back');
+      const p = store.profile();
+      ok(p.schedule.by === 'ai' && p.schedule.runDays.length === 7, 'AI request saved');
+      const meta = app.planMeta();
+      ok(meta.week.runDays.length <= 3 && meta.notes.length, `but the plan keeps safe limits (${meta.week.runDays})`);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  await test('key formats are recognised', () => {
+    eq(['sk-ant-api03-abc', 'sk-proj-abcdefghijklmnop1234', 'AIzaSyA1234567890abcdefghijk', 'hello'].map(ai.detectProvider), ['anthropic', 'openai', 'gemini', null]);
+  });
+  await reset();
+}
+
 console.log('app shell');
 await test('service worker precaches every module', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const missing = walk(path.join(ROOT, 'js')).map((f) => path.relative(ROOT, f)).filter((f) => /\.m?js$/.test(f) && !sw.includes(`'${f}'`));
   eq(missing, [], 'not precached:');
+});
+await test('docs/DEVICES.md matches the in-app guide', async () => {
+  const { devicesDoc } = await import('./gen-devices-doc.mjs');
+  ok(fs.readFileSync(path.join(ROOT, 'docs', 'DEVICES.md'), 'utf8') === devicesDoc(), 'out of date: run node tools/gen-devices-doc.mjs');
 });
 await test('no personal data in the public app', () => {
   const skip = new Set(['vendor', 'node_modules', '.git', 'icons', 'app-data']);

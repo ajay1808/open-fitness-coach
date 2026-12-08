@@ -15,7 +15,7 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 
 ```json
 {"schema": "open-fitness-coach/1", "shard": "log/2027-01", "records": [
-  {"id":"meal-2027-01-05-lunch-1300","kind":"meal","date":"2027-01-05","time":"13:00","slot":"lunch","text":"dal, 2 rotis","items":[…],"updatedAt":"2027-01-05T18:02:11.000Z"},
+  {"id":"meal-2027-01-05-lunch-1300","kind":"meal","date":"2027-01-05","time":"13:00","slot":"lunch","text":"bean burrito bowl","items":[…],"updatedAt":"2027-01-05T18:02:11.000Z"},
   {"id":"workout-2027-01-05-run","kind":"workout","date":"2027-01-05","type":"run","run":{"distKm":5.2,"timeSec":1830},"rpe":4,"updatedAt":"…"}
 ]}
 ```
@@ -31,11 +31,11 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 
 | kind | where | what | main fields |
 |---|---|---|---|
-| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `schedule` (days, times, minutes), `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports` |
-| `prefs` | core | app settings that sync | `aiBudgetUsd`, weather limits |
+| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports` |
+| `prefs` | core | app settings that sync | `aiBudgetUsd`, weather limits, `privacy` (which outside services you allowed: `weather`, `maps`, `food`, `voice`, and `decidedAt`) |
 | `race` | log | a race you're doing or considering | `name`, `date`, `distanceKm`, `priority` (A/B/C), `status`, `goalTimeSec`, `url`, `entry`, `notes` |
 | `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user) |
-| `planmeta` | core | how the current plan was made | `generatedAt`, `from`, `reason`, `warnings`, `phases` (week, phase, long-run km) |
+| `planmeta` | core | how the current plan was made | `generatedAt`, `from`, `reason`, `warnings`, `notes` (what the week shaper changed and why), `week` (`runDays`, `longRunDay`, `strengthDays`, `mobilityDays` as used), `phases` (week, phase, long-run km) |
 | `workout` | log | what you actually did | `type`, `title`, `durationMin`, `rpe`, `run` (`distKm`, `timeSec`), `sets`, `hr` (`avg`, `max`), `ascentM`, `kcal`, `routeId`, `track` (simplified GPS line), `device`, `source` (manual, file, intervals.icu, claude-code), `planId`, `notes` |
 | `meal` | log | something you ate | `time`, `slot` (breakfast, lunch, dinner, snack), `text`, `items` (`name`, `servings`, `kcal`, `protein`, `carbs`, `fat`, `fiber`, `foodId`), `totals`, `source` |
 | `metric` | log | a day's body and recovery numbers | `weightKg`, `sleepH`, `sleepScore`, `restingHr`, `hrv`, `steps`, `energy` (1–5), `soreness`, `waterL`, guardrail check-ins (e.g. `knee` pain 0–10), `note`, `deviceFields` (which fields came from a device) |
@@ -47,9 +47,28 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 | `route` | core | saved running route | `name`, `coords` ([lon, lat] pairs), `distanceKm`, `ascentM`, `tags` (flat, lit, shade, waterfront, treadmill…) |
 | `review` | log | weekly review written by the AI coach | `text`, `costUsd` |
 | `coachnote` | log | a note from the AI coach or Claude Code | `text`, `source` |
-| `ai` | log | one AI call's usage and cost | `time`, `model`, `purpose`, `input`, `output`, `cacheRead`, `cacheWrite` (tokens), `searches`, `costUsd` |
+| `ai` | log | one AI call's usage and cost | `time`, `provider` (`anthropic`, `openai`, `gemini`), `model`, `purpose` (e.g. `coach`, `food`, `team:planner`), `input`, `output`, `cacheRead`, `cacheWrite` (tokens), `searches`, `costUsd` (`null` when the model has no price set) |
 
-Not synced, kept only on the device: the Anthropic API key, the GitHub token, the intervals.icu key, model choice and UI state.
+Not synced, kept only on the device: AI keys (`aiKeys`, one per company), the GitHub token, the intervals.icu key, model choices and prices, backup history and UI state. A backup passphrase is never stored; the device that set it keeps a non-extractable key derived from it.
+
+### `schedule`
+
+- `mode: "auto"` with `availableDays` (0 = Sunday … 6 = Saturday): the days the person *could* train. The app (or the AI training planner) picks run, long-run, strength and stretching days from them, within limits for the person's running level and age, and keeps rest days.
+- `mode: "custom"` with `runDays`, `longRunDay`, `strengthDays`, `mobilityDays`: days per session type. They are kept, but trimmed to the same limits (the plan's `notes` say what changed). Profiles without a `mode` are custom.
+- `by`: who set the days, `"auto"`, `"user"` or `"ai"`. An AI-drafted week is stored as custom days with `by: "ai"` and gets no exemptions.
+- `runHour`: usual run time, for weather briefings.
+
+### On the device (app only)
+
+Each person on a device has a user ID and password and their own IndexedDB database, `ofc-user-<id>`. The password is never stored: PBKDF2-SHA-256 (600,000 rounds, random salt) turns it into a key that unwraps a random AES-256-GCM data key. Records are stored as one encrypted box per file (`core.json`, `log/YYYY-MM.json`), and device settings (keys, tokens) as encrypted meta values. "Stay signed in" keeps the unwrapped, non-exportable key in the browser (`ofc-device` database) until sign-out. The repository and backups use the plain format above; only the copy on the device is encrypted this way.
+
+A device link (`#/link?d=…`, made in Settings → Account → Add a device) carries the sync connection, AI keys and intervals.icu key, sealed with the account password (same PBKDF2 + AES-GCM). It sits in the URL fragment, which browsers never send to a web server.
+
+The profile also holds `tracking` (`trackers`, `phone`, `accounts`: your answers in Settings → Devices) and, in `targets`, an optional `probiotic` servings goal (0 or missing: not tracked). A planned meal may carry `scale` (portion multiplier, e.g. 1.25).
+
+## Backups
+
+A backup file is `{ "schema": "open-fitness-coach/1", "exportedAt", "records": [...] }`, every record as above. An encrypted backup is `{ "schema": "open-fitness-coach/encrypted-1", "kdf": { "name": "PBKDF2", "hash": "SHA-256", "iterations", "salt" }, "cipher": { "name": "AES-GCM", "iv" }, "data" }` with base64 values; decrypting `data` gives the plain backup. Restoring merges by `updatedAt`, like sync.
 
 ## Command line
 

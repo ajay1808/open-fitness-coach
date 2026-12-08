@@ -10,9 +10,14 @@ import { activeRestrictions, TAG_LABELS } from '../data/guardrails.js';
 import { trainingPaces } from './paces.js';
 import { applyEvents } from './events.js';
 import { medicationGuardrails } from '../data/medications.js';
+import { shapeWeek } from './week.js';
 
 const DIST = { '5k': 5, '10k': 10, half: 21.1, marathon: 42.2 };
 export const BUILD_WEEKS = (km) => (km >= 40 ? 18 : km >= 20 ? 12 : km >= 10 ? 8 : 6);
+// Weeks a build needs from where the runner is now: about 1.2 km of long run a week, and never
+// fewer than a minimum race-specific block, so experienced runners aren't told their build is short.
+const MIN_BUILD = (km) => (km >= 40 ? 10 : km >= 20 ? 6 : km >= 10 ? 4 : 3);
+export const buildWeeksNeeded = (km, startKm) => Math.max(MIN_BUILD(km), Math.ceil((PEAK_LONG(km) - startKm) / 1.2));
 const PEAK_LONG = (km) => (km >= 40 ? 32 : km >= 20 ? 18 : km >= 10 ? 12 : 8);
 const TAPER = (km) => (km >= 40 ? 3 : km >= 20 ? 2 : 1);
 
@@ -79,9 +84,13 @@ const runWalk = (longKm, weekIdx, returning) => {
 // ---------- main ----------
 // ctx: { profile, races (all), events, history: { longestRecentKm, vdot }, from, horizonWeeks }
 export function generatePlan(ctx) {
-  const p = ctx.profile || {};
+  const p0 = ctx.profile || {};
   const from = ctx.from;
-  const schedule = { ...defaultSchedule(), ...(p.schedule || {}) };
+  const hasRace = (ctx.races || []).some((r) => r.priority === 'A' && r.date >= from && r.status !== 'skipped');
+  // Which days get what: never every day, whatever was ticked (see week.js).
+  const shaped = shapeWeek({ ...p0, schedule: p0.schedule?.mode === 'auto' ? p0.schedule : { ...defaultSchedule(), ...(p0.schedule || {}) } }, ctx.history || {}, { hasRace });
+  const p = { ...p0, schedule: shaped.schedule };
+  const schedule = shaped.schedule;
   const equipment = p.equipment || ['db', 'bench', 'mat', 'band'];
   const sports = (p.sports || []).filter((s) => s.active !== false);
   const returning = (p.guardrails || []).some((g) => g.templateId === 'new-to-running' && g.active !== false) || (ctx.history?.longestRecentKm ?? 0) < 8;
@@ -103,14 +112,14 @@ export function generatePlan(ctx) {
   const taper = raceKm ? TAPER(raceKm) : 0;
   const startKm = Math.max(3, ctx.history?.longestRecentKm || p.fitness?.longestRunKm || 3);
   let series = [];
-  const meta = { warnings: [], race, weeks: weeks.length };
+  const meta = { warnings: [], notes: shaped.notes, limits: shaped.limits, schedule, race, weeks: weeks.length };
 
   if (race && raceWeekIdx >= 0) {
     const buildWeeks = Math.max(1, raceWeekIdx + 1 - taper);
-    const needed = BUILD_WEEKS(raceKm);
+    const needed = buildWeeksNeeded(raceKm, startKm);
     const peak = PEAK_LONG(raceKm);
     const baseWeeks = Math.max(0, buildWeeks - needed);
-    const baseLevel = Math.min(peak * 0.55, startKm + 2);
+    const baseLevel = Math.max(Math.min(startKm, peak * 0.8), Math.min(peak * 0.55, startKm + 2)); // never below where they already are
     const base = Array.from({ length: baseWeeks }, (_, i) => round(Math.min(baseLevel, startKm + i * 0.8), 1));
     const build = longRunSeries(baseWeeks ? base[base.length - 1] : startKm, peak, buildWeeks - baseWeeks);
     const taperList = raceKm >= 40 ? [peak * 0.7, peak * 0.5] : raceKm >= 20 ? [peak * 0.65] : [];
@@ -118,9 +127,11 @@ export function generatePlan(ctx) {
     const reached = Math.max(...build);
     if (reached < peak - 0.5) meta.warnings.push(`Only ${round(reached, 1)} km long run is reachable safely before ${race.name}. Expect a run-walk race, or move to a later race.`);
     const ramp = (reached - startKm) / Math.max(1, buildWeeks - baseWeeks);
-    const jump = Math.max(0, ...build.map((x, i) => x - (i ? build[i - 1] : startKm)));
+    // Biggest week-to-week rise, ignoring the planned return from a cutback week.
+    const ups = build.filter((_, i) => !(i % 4 === 3 && i < build.length - 1));
+    const jump = Math.max(0, ...ups.map((x, i) => x - (i ? ups[i - 1] : base.length ? base[base.length - 1] : startKm)));
     if (buildWeeks < needed) meta.warnings.push(`Short build: ${buildWeeks} weeks from a ${round(startKm, 1)} km long run, where ${needed} are usual for this distance. Any pain above 3/10 or a missed week → move to a later race.`);
-    else if (ramp > 1.6 || jump > 2.2) meta.warnings.push(`Aggressive ramp: the long run grows up to ${round(Math.max(ramp, jump), 1)} km in a week. Any pain above 3/10 or a missed week → switch to the backup race.`);
+    else if (ramp > 1.6 || jump > 2.2) meta.warnings.push(`Aggressive ramp: the long run grows up to ${round(Math.max(ramp, jump), 1)} km in a week. Any pain above 3/10 or a missed week → move to a later race or plan a run-walk race.`);
     meta.peakLong = reached; meta.taperWeeks = taper; meta.baseWeeks = baseWeeks;
   } else {
     series = weeks.map((_, i) => round(Math.min(startKm + 6, startKm + i * 0.7), 1));
@@ -147,7 +158,8 @@ export function generatePlan(ctx) {
   weeks.forEach((mon, wi) => {
     const phase = phaseOf(wi);
     const longKm = longOf(wi);
-    const easyMin = phase === 'Recovery' ? 20 : clamp(Math.round(22 + wi * 2.2), 20, raceKm >= 40 ? 60 : 45) * (phase === 'Taper' ? 0.75 : phase === 'Race' ? 0.55 : 1);
+    // Easy runs start from the runner's current level (about 22 min for a beginner, ~50 for someone already running 24 km long runs).
+    const easyMin = phase === 'Recovery' ? 20 : clamp(Math.round(Math.max(22, 10 + startKm * 1.8) + wi * 2.2), 20, raceKm >= 40 ? 60 : 45) * (phase === 'Taper' ? 0.75 : phase === 'Race' ? 0.55 : 1);
     const days = range(mon, addDays(mon, 6));
     days.forEach((date) => {
       const d = dow(date);
@@ -201,7 +213,9 @@ export function generatePlan(ctx) {
         const idx = schedule.strengthDays.indexOf(d);
         if (phase === 'Race' && idx > 0) return; // one light session in race week
         if (phase === 'Race' && race && diffDays(date, race.date) < 4) return;
-        const tplId = schedule.strengthDays.length === 1 ? 'strength-full' : idx === 0 ? 'strength-lower' : 'strength-upper';
+        // 1 day: full body. 2: lower + upper. 3: lower, upper, full. 4+: lower and upper alternate.
+        const n = schedule.strengthDays.length;
+        const tplId = n === 1 ? 'strength-full' : n === 3 && idx === 2 ? 'strength-full' : idx % 2 === 0 ? 'strength-lower' : 'strength-upper';
         const s = buildStrength(tplId, sctx, phase);
         push({ ...base, id: `plan-${date}-str`, type: 'strength', title: s.title, subtitle: `${s.exercises.length} exercises · ~${phase === 'Taper' || phase === 'Race' ? 25 : 40} min`, warmup: s.warmup, exercises: s.exercises,
           notes: [phase === 'Base' ? 'Leave 2–3 reps in the tank (RIR 2–3)' : 'Leave 1–2 reps in the tank (RIR 1–2)', 'When you hit the top of the rep range on every set, go up one dumbbell size'] });

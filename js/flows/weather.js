@@ -5,6 +5,7 @@ import { today } from '../lib/dates.js';
 import { fetchWeather, briefing, fmtTemp, fmtWind, compass } from '../engine/weather.js';
 import { fmtPace } from '../engine/paces.js';
 import { html, raw, icon, U, $$ } from '../ui.js';
+import { allowed, consentLine } from '../privacy.js';
 
 const cache = new Map(); // key → html string, so re-renders don't flicker
 
@@ -31,6 +32,7 @@ export async function hydrateBriefs(root) {
   const slots = $$('[data-brief]', root).filter((el) => !cache.has(el.dataset.brief));
   if (!slots.length) return;
   const loc = app.profile()?.location;
+  if (!allowed('weather')) { slots.forEach((el) => { el.innerHTML = String(consentLine('weather', 'Run weather')); }); return; }
   let data;
   try { data = await fetchWeather(loc.lat, loc.lon); }
   catch (e) { slots.forEach((el) => { el.innerHTML = String(html`<span class="small muted">${icon('cloud', 16)} Weather unavailable right now (${e.message}).</span>`); }); return; }

@@ -1,5 +1,6 @@
 // Today: score rings, the day's session(s) with run weather, quick food log, honest feedback.
 import * as store from '../store.js';
+import { backupNudge, snoozeBackupNudge } from '../flows/backup-ui.js';
 import * as app from '../app.js';
 import { today, addDays, fmtDate, range, mondayOf, DOW_SHORT, diffDays, relDay } from '../lib/dates.js';
 import { dailyFeedback, readiness } from '../engine/coach.js';
@@ -12,6 +13,8 @@ import { html, icon, ring, animateRings, msgList, round, U } from '../ui.js';
 import { sessionCard, handleSessionClick, checkInSheet, restrictionsFor } from '../flows/train.js';
 import { quickBar, bindQuickBar, mealList, handleMealClick, logTemplate } from '../flows/food.js';
 import { hydrateBriefs } from '../flows/weather.js';
+import { nextStep, md } from '../flows/device-guide.js';
+import { installCard, installClick, platform } from '../flows/install.js';
 
 export const title = 'Today';
 
@@ -37,7 +40,7 @@ export function render() {
   const event = sessions.find((s) => s.type === 'event');
   const ready = metric ? readiness(metric, [], store.between('metric', addDays(d, -21), d)) : null;
   const remaining = { protein: t.protein[0] - tot.protein, fiber: t.fiber[0] - tot.fiber, kcal: t.kcal[1] - tot.kcal, probiotic: t.probiotic - tot.probiotic };
-  const fillers = remaining.protein > 10 || remaining.fiber > 5 || remaining.probiotic > 0 ? gapFillers({ remaining, diet: p.diet, pantry: app.pantryStatusMap(), foods: app.library(), limit: 3 }) : [];
+  const fillers = remaining.protein > 10 || remaining.fiber > 5 || (t.probiotic > 0 && remaining.probiotic > 0) ? gapFillers({ remaining, diet: p.diet, pantry: app.pantryStatusMap(), foods: app.library(), limit: 3 }) : [];
   const notes = store.byDate('coachnote', d);
   const meds = medicationNotes(p.medications || [], d).filter((m) => m.training.length && training.some((s) => ['run', 'race', 'sport', 'strength'].includes(s.type)));
   const care = restrictionsFor(d).notes;
@@ -57,10 +60,12 @@ export function render() {
       ${ring({ pct: tot.protein / t.protein[0], value: `${round(tot.protein)}g`, label: `Protein / ${t.protein[0]}` })}
       ${ring({ pct: tot.fiber / t.fiber[0], value: `${round(tot.fiber)}g`, label: `Fiber / ${t.fiber[0]}` })}
       ${ring({ pct: tot.kcal / t.kcal[1], value: round(tot.kcal), label: `kcal / ${t.kcal[1]}`, over: tot.kcal > t.kcal[1] })}
-      ${ring({ pct: tot.probiotic / t.probiotic, value: `${round(tot.probiotic, 1)}`, label: `Probiotic / ${t.probiotic}` })}
+      ${t.probiotic > 0 ? ring({ pct: tot.probiotic / t.probiotic, value: `${round(tot.probiotic, 1)}`, label: `Probiotic / ${t.probiotic}` })
+        : ring({ pct: (metric?.waterL || 0) / t.waterL, value: `${round(metric?.waterL || 0, 1)}L`, label: `Water / ${t.waterL}L` })}
     </div>
   </section>
 
+  ${oneNudge()}
   <div class="section"><h2>Training</h2><span class="spacer"></span><a class="btn ghost sm" href="#/train">Plan ${icon('right', 16)}</a></div>
   ${event ? html`<div class="bib event"><div class="band"></div><div class="inner"><div class="small muted">${icon('calendar', 16)} Life event</div><div class="title">${event.title}</div><div class="muted">${event.subtitle}</div>
     ${(DIET_MODES[event.dietMode] || []).length ? html`<ul class="small" style="padding-left:18px;margin:10px 0 0">${DIET_MODES[event.dietMode].map((x) => html`<li>${x}</li>`)}</ul>` : ''}</div></div>` : ''}
@@ -72,7 +77,7 @@ export function render() {
 
   <div class="card" style="margin-top:12px">
     ${ready ? html`<div class="row"><span class="pill ${ready.level === 'green' ? 'good' : ready.level === 'amber' ? 'warning' : 'bad'}">${ready.level === 'green' ? 'Green' : ready.level === 'amber' ? 'Amber' : 'Red'}</span><div class="grow small">${ready.text}</div><button class="btn ghost sm" data-act="checkin" type="button">Edit</button></div>`
-      : html`<div class="row"><div class="grow"><b>Morning check-in</b><div class="small muted">Sleep, energy, soreness${restrictionsFor(d).checkIns.length ? ', scar/knee' : ''}, weight. 20 seconds.</div></div><button class="btn teal sm" data-act="checkin" type="button">Check in</button></div>`}
+      : html`<div class="row"><div class="grow"><b>Morning check-in</b><div class="small muted">Sleep, energy, soreness${restrictionsFor(d).checkIns.map((c) => `, ${c.label.replace(/ \(.*\)$/, '').toLowerCase()}`).join('')}, weight. 20 seconds.</div></div><button class="btn teal sm" data-act="checkin" type="button">Check in</button></div>`}
   </div>
 
   <div class="section"><h2>Food</h2><span class="spacer"></span><a class="btn ghost sm" href="#/food">Details ${icon('right', 16)}</a></div>
@@ -90,7 +95,28 @@ export function render() {
     return html`<a class="day ${x === d ? 'today sel' : ''}" href="#/train?date=${x}" aria-label="${fmtDate(x)}: ${ss.map((s) => s.title).join(', ') || 'rest'}"><span>${DOW_SHORT[new Date(`${x}T00:00`).getDay()]}</span><span class="d">${Number(x.slice(8))}</span><span class="dots">${ss.slice(0, 3).map((s) => html`<i class="${s.type === 'race' ? 'run' : s.type} ${s.status === 'done' ? 'done' : ''}"></i>`)}</span></a>`;
   })}</div>
   ${upcoming.length ? html`<div class="card" style="margin-top:12px"><b>Coming up</b><div class="list">${upcoming.slice(0, 4).map((x) => html`<div class="li">${icon(x.kind === 'race' ? 'trophy' : 'calendar', 18)}<div class="grow"><div class="t">${x.name || x.title}</div><div class="s">${relDay(x.start || x.date)}${x.kind === 'race' ? ` · ${U.d(x.distanceKm)} · ${x.priority || ''} race` : ''}</div></div></div>`)}</div></div>` : ''}
-  <p class="disclaimer">${DISCLAIMER_SHORT} <a href="#/settings?s=about">More</a></p>`;
+  <p class="disclaimer">${DISCLAIMER_SHORT} <a href="#/settings?s=legal">More</a></p>`;
+}
+
+// Unfinished device setup: one line with the next step, until done or dismissed.
+function setupNudge() {
+  const n = nextStep();
+  if (!n || store.local('setupNudgeOff') === n.section.id) return '';
+  return html`<div class="card nudge" style="margin-top:12px"><div class="row" style="align-items:flex-start">${icon('activity', 20)}<div class="grow"><b>Finish setting up: ${n.section.title.replace(/^Automatic: /, '')}</b>
+    <div class="small muted">Step ${n.index + 1} of ${n.total}: ${md(n.step.t.split('. ')[0].replace(/\.$/, ''))}.</div></div></div>
+    <div class="row" style="margin-top:8px"><a class="btn sm teal" href="#/settings?s=devices">Continue ${icon('right', 14)}</a><button class="btn sm ghost" data-act="nudge-off" data-sec="${n.section.id}" type="button">Not now</button></div></div>`;
+}
+
+// One setup card at a time, so Today stays about today: install (phones), then devices, then backups.
+function oneNudge() {
+  for (const f of [installNudge, setupNudge, backupNudge]) { const h = f(); if (String(h || '').trim()) return h; }
+  return '';
+}
+
+// Phones only: a one-time "put it on your home screen" card, until installed or dismissed.
+function installNudge() {
+  const c = platform() !== 'desktop' ? installCard({ dismissible: true }) : '';
+  return c ? html`<div style="margin-top:12px">${c}</div>` : '';
 }
 
 export function bind(root, params, { enter }) {
@@ -98,9 +124,11 @@ export function bind(root, params, { enter }) {
   bindQuickBar(root);
   hydrateBriefs(root);
   root.onclick = async (e) => {
-    if (handleSessionClick(e) || handleMealClick(e)) return;
+    if (handleSessionClick(e) || handleMealClick(e) || (await installClick(e))) return;
     const b = e.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'checkin') checkInSheet(today());
+    if (b.dataset.act === 'backup-later') { snoozeBackupNudge(); b.closest('.nudge')?.remove(); }
+    if (b.dataset.act === 'nudge-off') { store.setLocal('setupNudgeOff', b.dataset.sec); b.closest('.nudge')?.remove(); }
     if (b.dataset.act === 'log-any') { const { logWorkoutSheet } = await import('../flows/train.js'); logWorkoutSheet({ date: today(), type: 'walk' }); }
     if (b.dataset.act === 'log-tpl') logTemplate(today(), { templateId: b.dataset.tpl, slot: b.dataset.slot });
   };

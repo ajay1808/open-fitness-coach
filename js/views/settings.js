@@ -5,34 +5,35 @@ import * as app from '../app.js';
 import * as ai from '../ai.js';
 import * as sync from '../sync.js';
 import { DISCLAIMER } from '../data/legal.js';
-import { html, icon, seg, bindSegs, toast, busy, $, usd, download, confirmSheet, formData, round } from '../ui.js';
-import { devicesSection, devicesClick } from '../flows/import-ui.js';
+import { html, icon, seg, bindSegs, toast, busy, $, usd, confirmSheet, formData, round } from '../ui.js';
+import { devicesCard, guideChange, guideClick } from '../flows/device-guide.js';
+import { backupCard, backupMounted, backupChange, backupClick } from '../flows/backup-ui.js';
+import { privacyPanel, privacyMounted, privacyChange, privacyClick } from '../flows/privacy-ui.js';
+import { aiPanel, aiInput, aiChange, aiClick } from '../flows/ai-ui.js';
+import { accountCard, accountClick, eraseMine } from '../flows/account-ui.js';
+import { installCard, installClick } from '../flows/install.js';
+import { weekStrip, aiPlanWeek } from '../flows/week-ui.js';
 import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFood, secPlace, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
 
 export const title = 'Settings';
 const PURPOSE = { food: 'Food logging', label: 'Label reading', coach: 'Coach chat', races: 'Race finder', review: 'Weekly review' };
-const SECTIONS = [['about', 'You'], ['goals', 'Goals'], ['health', 'Health'], ['training', 'Schedule'], ['equipment', 'Equipment'], ['food', 'Food'], ['location', 'Location'], ['devices', 'Devices'], ['ai', 'AI coach'], ['sync', 'Sync'], ['data', 'Data'], ['legal', 'About']];
+const SECTIONS = [['account', 'Account'], ['ai', 'AI coach'], ['about', 'You'], ['training', 'Week'], ['health', 'Health'], ['food', 'Food'], ['location', 'Place'], ['devices', 'Devices'], ['sync', 'Sync'], ['data', 'Backups'], ['privacy', 'Privacy'], ['legal', 'About']];
 
 const card = (id, h, body) => html`<section class="card" id="s-${id}" style="margin-top:12px;scroll-margin-top:120px"><h3 style="margin-bottom:10px">${h}</h3>${body}</section>`;
 
-function aiSection() {
-  const s = ai.spend();
-  const m = ai.models();
-  const key = ai.apiKey();
-  const opts = (sel) => Object.entries(ai.MODELS).map(([k, v]) => html`<option value="${k}" ${sel === k ? 'selected' : ''}>${v.label}: $${v.in}/$${v.out} per M tokens</option>`);
+const aiSection = () => aiPanel();
+
+// The usual week as the plan has it, and "ask my coach" when there's an AI key.
+let weekNote = '';
+function weekCard() {
+  const meta = app.planMeta();
+  const sch = app.profile()?.schedule || {};
   return html`<div class="stack">
-    ${key ? html`<div class="row"><div class="grow small">${icon('lock', 14)} Key saved on this device only (…${key.slice(-4)}). It is sent only to api.anthropic.com and never synced.</div><button class="btn danger sm" data-act="rm-key" type="button">Remove</button></div>`
-      : html`<p class="small muted" style="margin:0">Optional. Get a key at console.anthropic.com → API keys, and set a spend limit there too. The key stays on this device (it is never synced). Every call’s cost is tracked below.</p>
-        <div class="row"><input type="password" id="key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="save-key" type="button">Save</button></div>`}
-    <label class="field">Coach, races & reviews<select id="m-main">${opts(m.main)}</select></label>
-    <label class="field">Food & label logging<select id="m-quick">${opts(m.quick)}</select></label>
-    <p class="small muted" style="margin:0">Opus is the most capable; Sonnet is about half the price; Haiku is cheapest and fine for food logging. If a model is briefly unavailable, the API falls back automatically.</p>
-    <div class="card flat"><div class="row"><b class="grow">AI spend</b><span class="small muted">${s.calls} calls total</span></div>
-      <div class="grid3" style="margin-top:8px"><div class="stat"><span class="v">${usd(s.today)}</span><span class="l">today</span></div><div class="stat"><span class="v">${usd(s.month)}</span><span class="l">this month${s.budget ? ` of ${usd(s.budget)}` : ''}</span></div><div class="stat"><span class="v">${usd(s.total)}</span><span class="l">all time</span></div></div>
-      ${s.budget ? html`<div class="bar" style="margin-top:10px"><i style="width:${Math.min(100, (s.month / s.budget) * 100)}%;background:${s.month > s.budget * 0.8 ? 'var(--bad)' : 'var(--lagoon)'}"></i></div>` : ''}
-      ${Object.keys(s.byPurpose).length ? html`<table class="t" style="margin-top:10px"><tr><th>This month</th><th class="r">Cost</th></tr>${Object.entries(s.byPurpose).map(([k, v]) => html`<tr><td>${PURPOSE[k] || k}</td><td class="r">${usd(v)}</td></tr>`)}</table>` : ''}
-      <p class="small muted" style="margin-top:8px">Typical costs with Opus: food log $0.01–0.03, coach reply $0.03–0.15, race search $0.10–0.30. Costs are estimates from token counts; your Anthropic console is the source of truth.</p></div>
-    <label class="field">Monthly budget (USD, blank = none)<input type="number" id="budget" min="0" step="1" value="${s.budget ?? ''}"></label>
+    <div class="row"><b class="grow">Your usual week</b><span class="small muted">${sch.by === 'ai' ? 'drafted by your coach' : sch.mode === 'auto' ? 'from your free days' : 'your own days'}</span></div>
+    ${weekStrip(meta?.week)}
+    <div id="wk-note" aria-live="polite">${weekNote}</div>
+    ${ai.hasKey() ? html`<button class="btn sm teal" data-act="plan-week" type="button" style="justify-self:start">${icon('coach', 16)} Ask my coach to plan my week</button>`
+      : html`<p class="small muted" style="margin:0">With an <a href="#/settings?s=ai">AI key</a>, your training planner can draft this week from your answers and explain it.</p>`}
   </div>`;
 }
 
@@ -62,61 +63,54 @@ export function render(params) {
   return html`
   <div class="row" style="margin:8px 0 6px"><h1 class="grow">Settings</h1></div>
   <nav class="set-nav" aria-label="Settings sections">${SECTIONS.map(([id, l]) => html`<a class="chip ${params.s === id ? 'on' : ''}" href="#/settings?s=${id}">${l}</a>`)}</nav>
-  ${card('about', 'About you', secAbout(p))}
-  ${card('goals', 'Goals & sports', secGoals(p))}
-  ${card('health', 'Health guardrails & medications', secHealth(p))}
-  ${card('training', 'Training schedule', secTraining(p))}
-  ${card('equipment', 'Equipment', secEquipment(p))}
+  ${card('account', 'Account', accountCard())}
+  ${card('ai', 'AI coach', aiSection())}
+  ${card('about', 'You & your goals', html`${secAbout(p)}<hr class="sep">${secGoals(p)}`)}
+  ${card('training', 'Your week & equipment', html`${weekCard()}<hr class="sep">${secTraining(p)}<hr class="sep">${secEquipment(p)}`)}
+  ${card('health', 'Health guardrails & medicines', secHealth(p))}
   ${card('food', 'Food preferences & targets', secFood(p))}
   ${card('location', 'Location, weather & store', secPlace(p))}
-  ${card('devices', 'Devices & apps (optional)', devicesSection())}
-  ${card('ai', 'AI coach (optional)', aiSection())}
-  ${card('sync', 'Private sync (optional)', syncSection())}
-  ${card('data', 'Your data', html`<div class="stack">
-    <p class="small muted" style="margin:0">Everything is stored on this device${sync.config()?.token ? ' and in your private repository' : ''}. Nothing is sent anywhere else.</p>
-    <div class="row wrap"><button class="btn sm" data-act="export" type="button">${icon('download', 16)} Export backup (JSON)</button>
-    <label class="btn sm">${icon('upload', 16)} Import backup<input type="file" id="imp" accept="application/json,.json" hidden></label>
-    <button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
+  ${card('devices', 'Devices & apps', devicesCard())}
+  ${card('sync', 'Phone + laptop sync', syncSection())}
+  ${card('data', 'Backups & your data', html`<div class="stack">${backupCard()}
+    <hr class="sep">
+    <div class="row wrap"><button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
     <div class="field"><span>Appearance</span>${seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme)}</div>
-    <button class="btn danger sm" data-act="wipe" type="button" style="justify-self:start">${icon('trash', 16)} Erase all data on this device</button></div>`)}
-  ${card('legal', 'About & disclaimer', html`<div class="small">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
-    <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons, Anthropic Claude API.</p></div>`)}
+    <button class="btn danger sm" data-act="wipe" type="button" style="justify-self:start">${icon('trash', 16)} Remove my profile and data from this device</button></div>`)}
+  ${card('privacy', 'Privacy & permissions', privacyPanel())}
+  ${card('legal', 'About & install', html`${installCard()}<div class="small" style="margin-top:10px">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
+    <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p></div>`)}
   <div style="height:24px"></div>`;
 }
 
 export function bind(root, params) {
   if (params.s) requestAnimationFrame(() => document.getElementById(`s-${params.s}`)?.scrollIntoView({ block: 'start' }));
   bindProfileForm(root);
+  backupMounted(root);
+  privacyMounted(root);
   const prevSeg = root._segChange;
   bindSegs(root, (name, v, b) => { if (name === 'theme') { store.setLocal('theme', v === 'auto' ? null : v); import('../main.js').then((m) => m.applyTheme()); return; } prevSeg?.(name, v, b); });
+  const oninputPrev = root.oninput;
+  root.oninput = (e) => { if (aiInput(e)) return; return oninputPrev?.(e); };
   const onchangeProfile = root.onchange;
   root.onchange = async (e) => {
     const t = e.target;
-    if (t.id === 'm-main' || t.id === 'm-quick') { ai.setModels({ ...ai.models(), [t.id === 'm-main' ? 'main' : 'quick']: t.value }); toast('Model saved'); return; }
-    if (t.id === 'budget') { const pr = app.prefs(); await store.put({ ...pr, aiBudgetUsd: t.value === '' ? null : Number(t.value) }); toast('Budget saved'); return; }
-    if (t.id === 'imp') {
-      const f = t.files[0]; if (!f) return;
-      try {
-        const j = JSON.parse(await f.text());
-        if (!Array.isArray(j.records)) throw new Error('Not an Open Fitness Coach backup');
-        const n = await store.applyIncoming(j.records, { markShardsDirty: true });
-        toast(`Imported ${n} records`);
-      } catch (err) { toast(`Import failed: ${err.message}`); }
-      return;
-    }
+    if (await aiChange(e)) return;
+    if (await backupChange(e)) return;
+    if (await privacyChange(e)) return;
+    if (await guideChange(e)) return;
     return onchangeProfile?.(e);
   };
   root.onclick = async (e) => {
     if (await profileClick(e, root)) return;
-    if (await devicesClick(e, root, () => { const el = document.getElementById('s-devices'); if (el) el.outerHTML = String(card('devices', 'Devices & apps (optional)', devicesSection())); })) return;
+    if (await guideClick(e)) return;
+    if (await backupClick(e)) return;
+    if (await privacyClick(e)) return;
+    if (await accountClick(e)) return;
+    if (await installClick(e)) return;
+    if (await aiClick(e, () => { const sec = document.getElementById('s-ai'); if (sec) { sec.querySelector('#aip').outerHTML = String(aiPanel()); } })) return;
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act;
-    if (a === 'save-key') {
-      const k = $('#key', root).value.trim();
-      if (!/^sk-ant-/.test(k)) { toast('That doesn’t look like an Anthropic key (sk-ant-…)'); return; }
-      await busy(b, async () => { await ai.testKey(k); ai.setApiKey(k); toast('Key works and is saved on this device'); root.innerHTML = String(render(params)); bind(root, params); }, 'Checking…');
-    }
-    if (a === 'rm-key') { if (await confirmSheet('Remove the API key from this device?', { ok: 'Remove' })) { ai.setApiKey(null); root.innerHTML = String(render(params)); bind(root, params); } }
     if (a === 'sync-save') {
       const d = formData($('#sf', root));
       const prev = sync.config() || {};
@@ -135,10 +129,21 @@ export function bind(root, params) {
     }
     if (a === 'sync-now') await busy(b, async () => { await sync.syncNow({ reason: 'manual' }); toast(sync.getStatus().message); }, 'Syncing…');
     if (a === 'sync-off') { if (await confirmSheet('Disconnect sync on this device? Your data stays here and in the repository.', { ok: 'Disconnect' })) { sync.setConfig(null); location.reload(); } }
-    if (a === 'export') download(`open-fitness-coach-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.exportAll(), null, 1));
+    if (a === 'plan-week') {
+      await busy(b, async () => {
+        try {
+          const r = await aiPlanWeek();
+          weekNote = html`<div class="stack">${r.summary ? html`<div class="msg info">${icon('coach', 18, 'ic')}<div><b>Your coach:</b> ${r.summary}</div></div>` : ''}${r.cautions.map((c) => html`<div class="msg nudge">${icon('alert', 18, 'ic')}<div>${c}</div></div>`)}${r.notes.map((n) => html`<p class="small muted" style="margin:0">${n}</p>`)}</div>`;
+          toast('Week updated');
+        } catch (err) { weekNote = html`<div class="msg warning">${icon('alert', 18, 'ic')}<div>${err.message}</div></div>`; }
+        const el = document.getElementById('wk-note'); if (el) el.innerHTML = String(weekNote);
+      }, 'Planning…');
+    }
     if (a === 'regen') await busy(b, async () => { await app.regeneratePlan({ reason: 'manual rebuild' }); toast('Plan rebuilt'); }, 'Rebuilding…');
     if (a === 'wipe') {
-      if (!(await confirmSheet('This permanently erases every log, plan and setting on this device, plus the saved API key and sync token. Your private repository (if any) is not touched. Export a backup first if you might want it.', { ok: 'Erase everything', danger: true, title: 'Erase all data?' }))) return;
+      if (!(await confirmSheet('This permanently removes your profile, every log, plan and setting from this device, plus the saved AI key and sync token. It can’t be undone. Your private repository and backup files (if any) are not touched. Back up first (above) if you might want it.', { ok: 'Remove everything', danger: true, title: 'Remove your data from this device?' }))) return;
+      const account = await import('../account.js');
+      if (account.currentUser()) { await eraseMine(); return; }
       await store.wipe();
       Object.keys(localStorage).filter((k) => k.startsWith('ofc.')).forEach((k) => localStorage.removeItem(k));
       location.hash = '#/welcome'; location.reload();

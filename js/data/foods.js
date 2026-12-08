@@ -101,6 +101,13 @@ export const FOODS = [
   F('tuna-can', 'Tuna, canned in water', '1 can (113 g drained)', 120, 26, 0, 1, 0, ['fish'], { cat: 'pantry' }),
   F('shrimp', 'Shrimp, cooked', '4 oz', 112, 27, 0, 0.3, 0, ['shellfish'], { cat: 'meat' }),
   F('lean-beef', 'Lean beef 93%, cooked', '4 oz', 200, 28, 0, 9, 0, ['meat'], { cat: 'meat' }),
+  // Everyday staples across cuisines (USDA FoodData Central / typical labels)
+  F('potato', 'Potato, baked with skin', '1 medium (173 g)', 161, 4.3, 37, 0.2, 3.8, [], { cat: 'produce' }),
+  F('sweet-potato', 'Sweet potato, baked', '1 medium (114 g)', 103, 2.3, 24, 0.2, 3.8, [], { cat: 'produce' }),
+  F('pasta-ww', 'Whole-wheat pasta, dry', '2 oz (56 g)', 180, 8, 39, 1.5, 6, ['gluten'], { cat: 'pantry' }),
+  F('marinara', 'Marinara sauce', '½ cup (125 g)', 70, 2, 10, 2.5, 2, [], { cat: 'pantry' }),
+  F('corn-tortilla', 'Corn tortillas', '2 tortillas (52 g)', 110, 3, 23, 1.4, 3, [], { cat: 'bakery' }),
+  F('salsa', 'Salsa', '¼ cup (65 g)', 20, 1, 4, 0, 1, [], { cat: 'pantry' }),
 ];
 
 export const FOOD_BY_ID = Object.fromEntries(FOODS.map((f) => [f.id, f]));

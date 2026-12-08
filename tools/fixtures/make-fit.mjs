@@ -52,3 +52,24 @@ export function makeFit({ start = Date.UTC(2026, 11, 3, 18, 5, 0), distM = 3000,
 
 import { fileURLToPath } from 'node:url';
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.stdout.write(makeFit());
+
+// A .zip of stored (uncompressed) entries: [[name, Uint8Array], ...]. Enough for tests.
+export function makeZip(entries) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let off = 0;
+  const u16 = (v) => [v & 0xff, (v >> 8) & 0xff], u32 = (v) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
+  for (const [name, data] of entries) {
+    const n = enc.encode(name);
+    const local = [...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(data.length), ...u32(data.length), ...u16(n.length), ...u16(0)];
+    const cen = [...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(data.length), ...u32(data.length), ...u16(n.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)];
+    parts.push(Uint8Array.from(local), n, data); central.push(Uint8Array.from(cen), n);
+    off += local.length + n.length + data.length;
+  }
+  const cdLen = central.reduce((a, x) => a + x.length, 0);
+  const end = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(entries.length), ...u16(entries.length), ...u32(cdLen), ...u32(off), ...u16(0)]);
+  const all = [...parts, ...central, end];
+  const out = new Uint8Array(all.reduce((a, x) => a + x.length, 0));
+  let p = 0; for (const x of all) { out.set(x, p); p += x.length; }
+  return out;
+}

@@ -47,8 +47,8 @@ export function scoreDay(totals, targets, { partial = false, waterL = null } = {
     status: partial ? (over > 0 ? (over > 300 ? 'serious' : 'warning') : 'good') : status(kOk, Math.abs(totals.kcal - (kLo + kHi) / 2) < 350),
     msg: over > 0 ? `${round(over)} kcal over the top of your range.` : partial ? `${round(kHi - totals.kcal)} kcal left today.` : totals.kcal < kLo ? `${round(kLo - totals.kcal)} kcal under: under-eating stalls training too.` : 'Calories on target.' });
   const prOk = totals.probiotic >= targets.probiotic;
-  checks.push({ key: 'probiotic', label: 'Probiotic servings', value: totals.probiotic, target: `${targets.probiotic}+`, ok: prOk, status: status(prOk, totals.probiotic >= 1),
-    msg: prOk ? 'Live-culture foods covered.' : 'Add yogurt, kefir, chaas or kimchi.' });
+  if (targets.probiotic > 0) checks.push({ key: 'probiotic', label: 'Probiotic servings', value: totals.probiotic, target: `${targets.probiotic}+`, ok: prOk, status: status(prOk, totals.probiotic >= 1),
+    msg: prOk ? 'Live-culture foods covered.' : 'Add a live-culture food: yogurt, kefir, kimchi, sauerkraut or a probiotic plant yogurt.' });
   if (waterL != null) {
     const wOk = waterL >= targets.waterL;
     checks.push({ key: 'water', label: 'Water', value: waterL, target: `${targets.waterL} L`, ok: wOk, status: status(wOk, waterL >= targets.waterL * 0.75), msg: wOk ? 'Hydrated.' : `${round(targets.waterL - waterL, 1)} L to go.` });

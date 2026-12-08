@@ -5,25 +5,13 @@
 // only `always` tags stay blocked.
 
 export const GUARDRAIL_TEMPLATES = [
+  // Most common first. Pick any that apply; each can be edited, dated, or turned off.
   {
-    id: 'tailbone-wound',
-    label: 'Healing tailbone/sacral wound (e.g. pilonidal surgery)',
-    phases: [
-      { weeks: 6, avoid: ['sacral-pressure', 'seated', 'cleft-friction', 'contact'], caution: ['supine', 'deep-hip-flexion-loaded'] },
-      { weeks: 12, avoid: ['cleft-friction', 'contact'], caution: ['sacral-pressure', 'seated', 'supine'] },
-    ],
+    id: 'new-to-running',
+    label: 'Returning to running after a long break',
+    phases: [{ weeks: 4, avoid: ['sprint', 'impact'], caution: ['running'] }],
     always: [],
-    checkIn: { key: 'scar', label: 'Scar check', options: ['ok', 'tender', 'red/warm', 'drainage'] },
-    care: ['Shower soon after training; pat the area fully dry', 'Breathable, moisture-wicking underwear', 'Stop if sharp pulling, warmth, redness or swelling: contact your surgeon'],
-  },
-  {
-    id: 'apt',
-    label: 'Anterior pelvic tilt / tight hip flexors',
-    phases: [],
-    always: [],
-    caution: ['lumbar-extension-loaded'],
-    emphasis: ['glute-bridge', 'split-hip-flexor', 'wall-pelvic-tilt', 'split-squat', 'front-plank', 'pallof'],
-    care: ['Daily 10-min posture routine counts as a win', 'Break up long sitting every 45–60 min'],
+    care: ['Use run-walk intervals: tendons adapt slower than lungs'],
   },
   {
     id: 'knee-sensitive',
@@ -41,11 +29,19 @@ export const GUARDRAIL_TEMPLATES = [
     care: ['Keep moving: walking is good medicine', 'See a clinician if pain radiates below the knee or with numbness'],
   },
   {
-    id: 'shoulder',
-    label: 'Shoulder pain',
-    phases: [{ weeks: 4, avoid: ['overhead'], caution: [] }],
+    id: 'achilles-calf',
+    label: 'Achilles or calf pain',
+    phases: [{ weeks: 3, avoid: ['sprint', 'impact'], caution: ['running'] }],
     always: [],
-    care: [],
+    checkIn: { key: 'achilles', label: 'Achilles pain (0–10)', scale: 10 },
+    care: ['Slow calf raises (bent and straight knee) most days', 'Avoid hills and speed until pain is 3/10 or less the next morning'],
+  },
+  {
+    id: 'plantar-heel',
+    label: 'Heel or arch pain (plantar fasciitis)',
+    phases: [{ weeks: 4, avoid: ['impact'], caution: ['running', 'sprint'] }],
+    always: [],
+    care: ['First steps in the morning are the best gauge: track them', 'Supportive shoes at home; calf and foot strengthening'],
   },
   {
     id: 'ankle-sprain',
@@ -55,11 +51,38 @@ export const GUARDRAIL_TEMPLATES = [
     care: ['Balance work daily', 'Consider bracing for football for 6–12 months'],
   },
   {
-    id: 'new-to-running',
-    label: 'Returning to running after a long break',
-    phases: [{ weeks: 4, avoid: ['sprint', 'impact'], caution: ['running'] }],
+    id: 'hip',
+    label: 'Hip pain',
+    phases: [{ weeks: 4, avoid: ['deep-hip-flexion-loaded', 'impact'], caution: ['running', 'sprint'] }],
     always: [],
-    care: ['Use run-walk intervals: tendons adapt slower than lungs'],
+    care: ['See a clinician if pain is in the groin, at night, or makes you limp'],
+  },
+  {
+    id: 'shoulder',
+    label: 'Shoulder pain',
+    phases: [{ weeks: 4, avoid: ['overhead'], caution: [] }],
+    always: [],
+    care: [],
+  },
+  {
+    id: 'apt',
+    label: 'Anterior pelvic tilt / tight hip flexors',
+    phases: [],
+    always: [],
+    caution: ['lumbar-extension-loaded'],
+    emphasis: ['glute-bridge', 'split-hip-flexor', 'wall-pelvic-tilt', 'split-squat', 'front-plank', 'pallof'],
+    care: ['Daily 10-min posture routine counts as a win', 'Break up long sitting every 45–60 min'],
+  },
+  {
+    id: 'tailbone-wound',
+    label: 'Healing wound near the tailbone (e.g. after surgery there)',
+    phases: [
+      { weeks: 6, avoid: ['sacral-pressure', 'seated', 'cleft-friction', 'contact'], caution: ['supine', 'deep-hip-flexion-loaded'] },
+      { weeks: 12, avoid: ['cleft-friction', 'contact'], caution: ['sacral-pressure', 'seated', 'supine'] },
+    ],
+    always: [],
+    checkIn: { key: 'scar', label: 'Wound check', options: ['ok', 'tender', 'red/warm', 'drainage'] },
+    care: ['Shower soon after training; pat the area fully dry', 'Breathable, moisture-wicking underwear', 'Stop if sharp pulling, warmth, redness, swelling or drainage: contact your surgeon'],
   },
 ];
 

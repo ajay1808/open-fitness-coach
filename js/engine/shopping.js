@@ -25,8 +25,8 @@ export function servingsNeeded(mealPlans) {
 }
 
 // pantry: { foodId: { status: 'have'|'low'|'out', servingsLeft? } }; availability: { itemId: 'out' }
-export function buildList({ mealPlans, pantry = {}, storeId = 'costco', availability = {}, extraFoods = {} }) {
-  const store = STORES[storeId] || STORES.costco;
+export function buildList({ mealPlans, pantry = {}, storeId = 'supermarket', availability = {}, extraFoods = {} }) {
+  const store = STORES[storeId] || STORES.supermarket;
   const need = servingsNeeded(mealPlans);
   const foods = { ...FOOD_BY_ID, ...extraFoods };
   const lines = [];

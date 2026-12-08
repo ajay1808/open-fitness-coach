@@ -9,6 +9,8 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 // ---------- icons (paths adapted from Lucide, ISC license) ----------
 const P = {
+  phone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   today: '<path d="M3 17h4l3-9 4 12 3-7h4"/>',
   food: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
   train: '<path d="m6.5 6.5 11 11"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/>',
@@ -365,17 +367,21 @@ export function barChart(el, { bars, yFmt = (v) => round(v, 1), color = 'var(--s
 export const legend = (items) => html`<div class="legend">${items.map(([c, l, dashed]) => html`<span><i style="background:${dashed ? 'transparent' : c};${dashed ? `border:2px dashed ${c};` : ''}"></i>${l}</span>`)}</div>`;
 
 // ---------- misc ----------
-export function loadScript(src) {
+// integrity: an SRI hash ("sha384-…") for files from a CDN, so changed bytes are refused.
+export function loadScript(src, integrity = null) {
   return new Promise((res, rej) => {
     if (document.querySelector(`script[src="${src}"]`)) { res(); return; }
     const s = document.createElement('script'); s.src = src; s.async = true; s.crossOrigin = 'anonymous';
+    if (integrity) s.integrity = integrity;
     s.onload = res; s.onerror = () => rej(new Error(`Could not load ${src}`));
     document.head.appendChild(s);
   });
 }
-export function loadCss(href) {
+export function loadCss(href, integrity = null) {
   if (document.querySelector(`link[href="${href}"]`)) return;
-  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l);
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href;
+  if (integrity) { l.integrity = integrity; l.crossOrigin = 'anonymous'; }
+  document.head.appendChild(l);
 }
 
 export async function copyText(text) {

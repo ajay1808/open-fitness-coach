@@ -41,7 +41,7 @@ function raceCard(r, pack) {
 export function render() {
   const mine = app.races();
   const h = app.history();
-  const packId = app.profile()?.racePack || 'nyc-metro';
+  const packId = app.profile()?.racePack;
   const pack = RACE_PACKS[packId];
   const upcoming = (pack?.races || []).filter((r) => r.date >= today());
   const months = [...new Set(upcoming.map((r) => r.date.slice(0, 7)))];

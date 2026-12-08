@@ -37,7 +37,7 @@ export function render(params) {
       <div class="legend">${['Base', 'Build', 'Peak', 'Taper', 'Race'].map((x) => html`<span><i class="ph-${x}"></i>${x}</span>`)}</div>` : ''}
   </div>` : html`<div class="card row"><div class="grow"><b>No goal race yet</b><div class="small muted">Pick one and the plan builds toward it: base, build, peak, taper.</div></div><a class="btn primary sm" href="#/races">Choose a race</a></div>`}
 
-  ${meta?.warnings?.length ? html`<div style="margin-top:10px">${msgList(meta.warnings.map((w) => ({ tone: 'warning', text: w })))}</div>` : ''}
+  ${meta?.warnings?.length || meta?.notes?.length ? html`<div style="margin-top:10px">${msgList([...(meta.notes || []).map((w) => ({ tone: 'info', text: w })), ...(meta.warnings || []).map((w) => ({ tone: 'warning', text: w }))])}</div>` : ''}
 
   <div class="section"><a class="icon-btn" href="#/train?date=${addDays(mon, -7)}" aria-label="Previous week">${icon('left')}</a>
     <h2 class="grow" style="text-align:center">${mon === curMon ? 'This week' : `Week of ${fmtDate(mon, 'md')}`}</h2>
