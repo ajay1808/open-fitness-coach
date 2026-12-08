@@ -5,6 +5,7 @@
 import * as store from '../store.js';
 import * as ai from '../ai.js';
 import { html, raw, icon, toast, busy, usd, confirmSheet } from '../ui.js';
+import { fmtDate } from '../lib/dates.js';
 
 // The result of the last key check, kept here so it survives the screen redrawing.
 let lastCheck = '';
@@ -37,8 +38,8 @@ const ORDER = ['gemini', 'anthropic', 'openai'];
 function keyGuide() {
   return html`<div class="stack">
     <p class="small" style="margin:0"><b>No key yet?</b> Pick one and follow the steps (2–5 minutes). Your coach runs on that company’s AI: you pay them directly, usually a few cents a day, and your chats go only to them.</p>
-    <div class="ai-providers" role="radiogroup" aria-label="AI company">${ORDER.map((id) => { const p = ai.PROVIDERS[id]; return html`<button type="button" role="radio" aria-checked="${picked === id}" class="ai-prov ${picked === id ? 'on' : ''}" data-ai="pick" data-p="${id}"><b>${p.name.replace(/ \(.*\)$/, '')}</b><span class="small muted">${p.company}</span><span class="small">${GUIDES[id].tag}</span></button>`; })}</div>
-    ${picked ? guideSteps(picked) : ''}
+    <div class="ai-providers" role="radiogroup" aria-label="AI company">${ORDER.map((id) => { const p = ai.PROVIDERS[id]; return html`<button type="button" role="radio" aria-checked="${picked === id}" class="ai-prov ${picked === id ? 'on' : ''}" data-ai="pick" data-p="${id}"><b>${p.name.replace(/ \(.*\)$/, '')}</b><span class="small muted">${p.company}</span><span class="small">${GUIDES[id].tag}</span><span class="small muted">~${perMonth(ai.estimateMonthly(defaultsFor(id)).usd)}/month</span></button>`; })}</div>
+    ${picked ? html`${guideSteps(picked)}${costCard(picked, defaultsFor(picked), { before: true })}` : html`<p class="small muted" style="margin:0">Monthly figures are for typical use with each company’s recommended models. Tap one for details.</p>`}
   </div>`;
 }
 function guideSteps(id) {
@@ -47,6 +48,28 @@ function guideSteps(id) {
     <p class="small" style="margin:0">${g.why}</p>
     <ol class="ai-steps">${g.steps.map(([t, label, url]) => html`<li><span>${raw(t)}</span>${label ? html`<a class="btn sm" href="${p[url]}" target="_blank" rel="noopener">${label} ${icon('external', 12)}</a>` : ''}</li>`)}</ol>
     <p class="small muted" style="margin:0">${g.note}</p></div>`;
+}
+
+// What a month costs with these models: light, typical and heavy use, plus a cheaper option.
+const defaultsFor = (pid) => { const pr = ai.PROVIDERS[pid].prefer; return { main: pr.main[0], quick: pr.quick[0] }; };
+const perMonth = (v) => (v < 0.995 ? usd(v) : `$${v < 9.95 ? v.toFixed(2).replace(/\.00$/, '') : Math.round(v)}`);
+function costCard(pid, m, { before = false } = {}) {
+  const est = Object.fromEntries(Object.keys(ai.USAGE).map((k) => [k, ai.estimateMonthly(m, k)]));
+  const missing = [...new Set(Object.values(est).flatMap((e) => e.missing))];
+  const prefer = ai.PROVIDERS[pid].prefer;
+  const cheaper = [...prefer.main.slice(1), ...prefer.quick].map((x) => ({ x, v: ai.estimateMonthly({ main: x, quick: m.quick }).usd })).filter((c) => c.x !== m.main && c.v > 0 && c.v < est.typical.usd * 0.7).sort((a, b) => b.v - a.v)[0];
+  const free = ai.priceOf(m.main)?.free && ai.priceOf(m.quick)?.free;
+  const promo = [m.main, m.quick].map((x) => ai.priceOf(x)).find((x) => x?.promoUntil);
+  const mine = before ? null : ai.projectMonth();
+  return html`<div class="card flat cost-card">
+    <div class="row"><b class="grow">What it costs</b><span class="small muted">per month</span></div>
+    ${missing.length ? html`<p class="small" style="margin:6px 0 0">No price known for ${missing.join(', ')}. Add it under Models and prices to see an estimate.</p>` : html`
+    <div class="grid3" style="margin-top:8px">${Object.entries(ai.USAGE).map(([k, u]) => html`<div class="stat ${k === 'typical' ? 'on' : ''}"><span class="v num">${perMonth(est[k].usd)}</span><span class="l">${u.label}</span></div>`)}</div>
+    <p class="small muted" style="margin:6px 0 0">Light: ${ai.USAGE.light.desc}. Typical: ${ai.USAGE.typical.desc}. Heavy: ${ai.USAGE.heavy.desc}.</p>`}
+    ${mine != null ? html`<p class="small" style="margin:6px 0 0"><b>At your pace so far: about ${perMonth(mine)} a month.</b></p>` : ''}
+    <p class="small" style="margin:6px 0 0">With ${ai.modelLabel(m.main)} for the coach${m.quick !== m.main ? ` and ${ai.modelLabel(m.quick)} for food logging` : ''}.${cheaper ? ` Cheaper: ${ai.modelLabel(cheaper.x)} for the coach, about ${perMonth(cheaper.v)} typical.` : ''}${free ? ' Google’s free tier costs nothing within its daily limits, but Google may use those chats to improve its products.' : ''}</p>
+    <p class="small muted" style="margin:6px 0 0">Estimates from ${ai.PROVIDERS[pid].company}’s prices on ${fmtDate(ai.PRICES_CHECKED, 'md')}, ${ai.PRICES_CHECKED.slice(0, 4)}${promo ? ` (an introductory price ends ${fmtDate(promo.promoUntil, 'md')})` : ''}. You pay ${ai.PROVIDERS[pid].company} directly: set a monthly budget here and a spend limit on their site.</p>
+  </div>`;
 }
 
 // After connecting: where things are, in the app and at the AI company.
@@ -73,17 +96,19 @@ function modelPickers() {
   const m = ai.models(pid);
   const list = pid === 'anthropic' ? Object.entries(ai.MODELS).map(([id, v]) => ({ id, label: v.label })) : (m.list || []).map((x) => ({ id: x.id, label: x.label }));
   if (m.main && !list.some((x) => x.id === m.main)) list.unshift({ id: m.main, label: m.main });
-  const opts = (sel) => list.map((x) => html`<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>${x.label}</option>`);
+  const est = (which, id) => { const e = ai.estimateMonthly({ ...m, [which]: id }); return e.missing.length ? '' : ` · ~${perMonth(e.usd)}/mo`; };
+  const opts = (sel, which) => list.map((x) => html`<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>${x.label}${est(which, x.id)}</option>`);
   const price = (which) => {
     const id = m[which];
-    if (pid === 'anthropic' && ai.MODELS[id]) return '';
+    const known = ai.priceOf(id);
+    if (known && !known.custom) return '';
     const pr = (store.local('aiPrices') || {})[id] || {};
     return html`<div class="grid2 small"><label class="field">Input $ per 1M tokens<input type="number" min="0" step="0.01" data-ai-price="${id}" data-k="in" value="${pr.in ?? ''}" placeholder="from pricing page"></label><label class="field">Output $ per 1M tokens<input type="number" min="0" step="0.01" data-ai-price="${id}" data-k="out" value="${pr.out ?? ''}"></label></div>`;
   };
   return html`<details class="gmore"><summary>Models and prices</summary><div class="stack" style="margin-top:8px">
-    <label class="field">Coach team, plans, races and reviews<select data-ai-model="main">${opts(m.main)}</select></label>${price('main')}
-    <label class="field">Food and label logging (a cheaper model is fine)<select data-ai-model="quick">${opts(m.quick)}</select></label>${m.quick !== m.main ? price('quick') : ''}
-    ${pid !== 'anthropic' ? html`<p class="small muted" style="margin:0">${ai.PROVIDERS[pid].company} changes prices often, so enter your models’ prices from <a href="${ai.PROVIDERS[pid].pricingUrl}" target="_blank" rel="noopener">their pricing page</a> to see costs in dollars. Without them the app still counts tokens.</p>` : ''}
+    <label class="field">Coach team, plans, races and reviews<select data-ai-model="main">${opts(m.main, 'main')}</select></label>${price('main')}
+    <label class="field">Food and label logging (a cheaper model is fine)<select data-ai-model="quick">${opts(m.quick, 'quick')}</select></label>${m.quick !== m.main ? price('quick') : ''}
+    <p class="small muted" style="margin:0">Monthly figures are for typical use. Prices change: if ${ai.PROVIDERS[pid].company}’s <a href="${ai.PROVIDERS[pid].pricingUrl}" target="_blank" rel="noopener">pricing page</a> shows something different, or a model has no figure, enter its price and the app uses yours.</p>
   </div></details>`;
 }
 
@@ -93,6 +118,7 @@ function spendCard() {
     <div class="grid3" style="margin-top:8px"><div class="stat"><span class="v">${usd(s.today)}</span><span class="l">today</span></div><div class="stat"><span class="v">${usd(s.month)}</span><span class="l">this month${s.budget ? ` of ${usd(s.budget)}` : ''}</span></div><div class="stat"><span class="v">${usd(s.total)}</span><span class="l">all time</span></div></div>
     ${s.budget ? html`<div class="bar" style="margin-top:10px"><i style="width:${Math.min(100, (s.month / s.budget) * 100)}%;background:${s.month > s.budget * 0.8 ? 'var(--bad)' : 'var(--lagoon)'}"></i></div>` : ''}
     ${Object.keys(s.byPurpose).length ? html`<table class="t" style="margin-top:10px"><tr><th>This month</th><th class="r">Cost</th></tr>${Object.entries(s.byPurpose).map(([k, v]) => html`<tr><td>${PURPOSE[k] || k}</td><td class="r">${usd(v)}</td></tr>`)}</table>` : ''}
+    ${ai.projectMonth() != null ? html`<p class="small" style="margin:8px 0 0">At your pace (last 2 weeks): about <b>${perMonth(ai.projectMonth())}</b> a month.</p>` : ''}
     ${s.unpriced ? html`<p class="small" style="margin:8px 0 0">${s.unpriced} call${s.unpriced === 1 ? '' : 's'} this month have no price (${s.unpricedModels.join(', ')}): add it under Models and prices.</p>` : ''}
     <p class="small muted" style="margin:8px 0 0">Estimates from token counts. Your AI company’s billing page is the source of truth; set a spend limit there too.</p>
     <label class="field" style="margin-top:8px">Monthly budget in the app (USD, blank = none)<input type="number" id="budget" min="0" step="1" value="${s.budget ?? ''}"></label></div>`;
@@ -109,6 +135,7 @@ export function aiPanel({ setup = false } = {}) {
     </div>` : ''}
     <div id="ai-check" aria-live="polite">${lastCheck}</div>
     ${has && !setup && !lastCheck ? html`<details class="gmore"><summary>Where things are</summary>${whereThings(ai.provider())}</details>` : ''}
+    ${has ? costCard(ai.provider(), ai.models()) : ''}
     ${has ? modelPickers() : ''}
     ${has && !setup ? spendCard() : ''}
   </div>`;

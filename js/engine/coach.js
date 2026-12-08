@@ -3,6 +3,7 @@
 import { addDays, diffDays, range } from '../lib/dates.js';
 import { round, sum, avg } from '../lib/html.js';
 import { dayTotals, scoreDay } from './nutrition.js';
+import { CHECKIN_BY_KEY, evaluate, stronger, MODE_LEVEL } from '../data/checkins.js';
 
 // Exponentially-weighted moving average for scale weight (Hacker's Diet style, α = 0.1).
 export function weightTrend(metrics) {
@@ -30,26 +31,68 @@ export function loadRatio(workouts, date) {
   return { acute: round(acute, 1), chronic: round(chronic, 1), ratio: round(acute / chronic, 2) };
 }
 
-// recent: earlier metric records, for your own resting-HR / HRV baseline (from a watch or ring).
-export function readiness(metric, checkIns = [], recent = []) {
-  if (!metric) return { level: 'unknown', text: 'Do your 20-second check-in to tune today’s session.' };
-  const issues = [];
-  let level = 'green';
+// Readiness from today's check-in. items: the person's check-in items (data/checkins.js); library
+// items already in the record are checked too, so older check-ins keep working. recent: earlier
+// metric records, for your own resting-HR / HRV baseline (from a watch or ring).
+// Returns the level (green / amber / red), the plan change it calls for (mode: see checkins.js),
+// tags to avoid today, and plain advice.
+export function readiness(metric, items = [], recent = [], { recovery = null } = {}) {
+  if (!metric) return { level: 'unknown', mode: 'normal', text: 'Do your 20-second check-in to tune today’s session.', issues: [], advice: [], avoid: [] };
+  let mode = 'normal';
+  const issues = [], advice = [], avoid = new Set();
+  const hit = (m, issue, text, tags = []) => { mode = stronger(mode, m); if (issue) issues.push(issue); if (text) advice.push({ mode: m, text }); tags.forEach((t) => avoid.add(t)); };
   const median = (xs) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
   const base = (k) => { const xs = recent.filter((m) => m.date < metric.date && m[k] > 0).slice(-14).map((m) => m[k]); return xs.length >= 4 ? median(xs) : null; };
   const rhr0 = base('restingHr'), hrv0 = base('hrv');
-  if (metric.restingHr && rhr0 && metric.restingHr >= rhr0 + 6) { level = 'amber'; issues.push(`resting HR ${metric.restingHr}, ${metric.restingHr - rhr0} above your normal`); }
-  if (metric.hrv && hrv0 && metric.hrv < hrv0 * 0.8) { level = 'amber'; issues.push(`HRV ${Math.round(metric.hrv)}, well below your normal ${Math.round(hrv0)}`); }
-  if (metric.sleepH != null && metric.sleepH < 6) { level = 'amber'; issues.push(`only ${metric.sleepH} h sleep`); }
-  if (metric.soreness >= 4) { level = 'amber'; issues.push('very sore'); }
-  if (metric.energy != null && metric.energy <= 2) { level = 'amber'; issues.push('low energy'); }
-  if (metric.knee >= 4) { level = 'red'; issues.push(`knee pain ${metric.knee}/10`); }
-  if (metric.scar && metric.scar !== 'ok') { level = 'red'; issues.push(`scar: ${metric.scar}`); }
-  if (metric.ill) { level = 'red'; issues.push('feeling ill'); }
-  const text = level === 'green' ? 'Green light: train as planned.'
-    : level === 'amber' ? `Amber (${issues.join(', ')}): keep today easy. Swap any hard session for an easy one.`
-      : `Red (${issues.join(', ')}): skip running and impact today. ${metric.scar && metric.scar !== 'ok' ? 'If redness, warmth or drainage persists, call your surgeon.' : 'Pain-free walking and mobility only.'}`;
-  return { level, text, issues };
+  if (metric.restingHr && rhr0 && metric.restingHr >= rhr0 + 6) hit('easy', `resting HR ${metric.restingHr}, ${metric.restingHr - rhr0} above your normal`);
+  if (metric.hrv && hrv0 && metric.hrv < hrv0 * 0.8) hit('easy', `HRV ${Math.round(metric.hrv)}, well below your normal ${Math.round(hrv0)}`);
+  if (metric.sleepH != null && metric.sleepH < 6) hit('easy', `only ${metric.sleepH} h sleep`);
+  if (metric.soreness >= 4) hit('easy', 'very sore');
+  if (metric.energy != null && metric.energy <= 2) hit('easy', 'low energy');
+  // Several small things add up: a low recovery score eases the day even when no single sign does.
+  if (recovery?.score != null && recovery.score < 40 && recovery.confidence !== 'low' && mode === 'normal') hit('easy', `recovery ${recovery.score}/100${recovery.limiter ? `, mostly ${recovery.limiter.label.toLowerCase()}` : ''}`);
+  if (metric.ill) {
+    if (metric.illType === 'head') hit('easy', 'head cold', 'Symptoms above the neck only: an easy session is fine if you feel up to it. Stop if you feel worse.', ['sprint', 'heavy-strain']);
+    else hit('rest', 'feeling ill', 'Ill: rest. Fever, chest or stomach symptoms mean no training until 24 hours after they’re gone, then ease back in.');
+  }
+  const defs = new Map(items.filter(Boolean).map((i) => [i.key, i]));
+  for (const k of Object.keys(metric)) if (CHECKIN_BY_KEY[k] && !defs.has(k)) defs.set(k, CHECKIN_BY_KEY[k]);
+  for (const it of defs.values()) {
+    const r = evaluate(it, metric[it.key]);
+    if (r) hit(r.mode, r.mode === 'note' ? null : issueText(it, metric[it.key]), r.text, r.avoid || []);
+  }
+  const level = MODE_LEVEL[mode];
+  const top = advice.filter((a) => a.mode === mode).map((a) => a.text);
+  const notes = advice.filter((a) => a.mode === 'note').map((a) => a.text);
+  const why = issues.length ? ` (${issues.join(', ')})` : '';
+  const generic = { local: `Amber${why}: train as planned, minus the exercises that load the sore area.`, easy: `Amber${why}: keep today easy. Hard sessions become easy ones.`, 'no-impact': `Red${why}: no running, jumping or games today. Pain-free cross-training, walking and mobility.`,
+    rest: `Red${why}: rest day. Walking and gentle mobility only.`, stop: `Stop${why}: no training today.` }[mode];
+  const text = !generic ? ['Green light: train as planned.', ...notes].join(' ') : [...(top.length ? top : [generic]), ...notes].join(' ');
+  return { level, mode, text, issues, advice, avoid: [...avoid] };
+}
+
+function issueText(it, v) {
+  const name = it.label.replace(/ \(.*\)$/, '').toLowerCase();
+  if (it.type === 'scale') return `${name} ${v}/${it.max || 10}`;
+  if (it.type === 'yesno') return name;
+  if (it.type === 'bp') return `blood pressure ${v}`;
+  if (it.type === 'glucose') return `glucose ${v} mg/dL`;
+  return `${name}: ${v}`;
+}
+
+// The same problem flagged on several recent check-ins (knee pain 3 days out of 5…): time for more
+// than a one-day change. Returns [{ key, label, days }].
+export function recurring(metrics = [], items = [], { days = 7, min = 3 } = {}) {
+  const defs = new Map(items.filter(Boolean).map((i) => [i.key, i]));
+  const count = new Map();
+  for (const m of metrics.slice(-days)) {
+    for (const k of Object.keys(m)) {
+      const it = defs.get(k) || CHECKIN_BY_KEY[k];
+      const r = it && evaluate(it, m[k]);
+      if (r && MODE_LEVEL[r.mode] !== 'green') count.set(k, (count.get(k) || 0) + 1);
+    }
+  }
+  return [...count].filter(([, n]) => n >= min).map(([key, n]) => ({ key, label: (defs.get(key) || CHECKIN_BY_KEY[key]).label, days: n }));
 }
 
 // ---- daily ----

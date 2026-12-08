@@ -11,7 +11,7 @@
 //   node open-fitness-coach/tools/fitctl.mjs workout '<json>'     (marks the planned session done)
 //   node open-fitness-coach/tools/fitctl.mjs event '<json>'       (life event: trip, illness...; replans)
 //   node open-fitness-coach/tools/fitctl.mjs replan [--from D] [--reason "..."]
-//   node open-fitness-coach/tools/fitctl.mjs import <file.fit|export.zip ...> [--since D]
+//   node open-fitness-coach/tools/fitctl.mjs import <file.fit|.gpx|.csv|export.zip ...> [--since D]   (sleep CSVs too)
 //   GARMIN_TOKEN=... node open-fitness-coach/tools/fitctl.mjs garmin [--days 3]   (Garmin Personal API)
 //   node open-fitness-coach/tools/fitctl.mjs garmin-workflow [--repo owner/open-fitness-coach]   (prints the GitHub Action)
 //   node open-fitness-coach/tools/fitctl.mjs validate
@@ -80,6 +80,12 @@ async function main() {
         lastDays: Array.from({ length: days }, (_, i) => addDays(t, -i)).map(day),
         review: weeklyReview({ end: addDays(t, -1), meals: store.between('meal', addDays(t, -14), t), workouts: app.workouts(), metrics: app.metrics(), plan: store.between('plan', addDays(t, -14), t), targetsFor: app.targetsFor, race, vdotNow: app.history().vdot, since: p?.startDate }),
         events: app.events().filter((e) => e.end >= addDays(t, -7)),
+        readinessToday: (() => { const r = app.readinessFor(t); return r && { level: r.level, mode: r.mode, text: r.text }; })(),
+        recoveryToday: (() => { const r = app.recoveryFor(t); return r && { score: r.score, band: r.band.label, advice: r.advice, parts: r.parts.map((x) => `${x.label}: ${x.value} (${x.score}, ${x.note})`), sevenDayAvg: app.recoveryTrendFor(t).avg }; })(),
+        sleepLast14: app.sleepStatsFor(t, 14),
+        learnedPatterns: app.insights(t).map((x) => ({ title: x.title, evidence: x.why, change: x.action || null, tip: x.tip || null })),
+        expenditure: app.expenditureFor(t),
+        trainingLoad: (() => { const f = app.fitnessFor(t, 1).at(-1); return f && { fitnessCTL: f.ctl, fatigueATL: f.atl, formTSB: f.tsb, acuteChronicRatio: app.loadRatioFor(t) }; })(),
       });
       return;
     }
@@ -109,11 +115,12 @@ async function main() {
     case 'event': { await app.addEvent(json(rest[0])); out(app.planMeta()?.warnings || []); break; }
     case 'replan': { const meta = await app.regeneratePlan({ from: flag('from', today()), reason: flag('reason', 'claude-code') }); out({ warnings: meta?.warnings, end: meta?.end }); break; }
     case 'import': {
-      const { readFiles, saveImported } = await import('../js/flows/devices.js');
+      const { readFiles, saveImported, saveWellness } = await import('../js/flows/devices.js');
       const since = flag('since', addDays(today(), -84));
       const files = rest.map((f) => new File([fs.readFileSync(f)], path.basename(f)));
       const r = await readFiles(files, { since });
-      out({ found: r.workouts.length, errors: r.errors, ...(await saveImported(r.workouts)) });
+      const nights = r.wellness?.length ? await saveWellness(r.wellness) : 0;
+      out({ found: r.workouts.length, errors: r.errors, ...(await saveImported(r.workouts)), ...(r.wellness?.length ? { sleepNights: r.wellness.length, sleepSaved: nights, sleepFiles: r.csv } : {}) });
       break;
     }
     case 'garmin': {

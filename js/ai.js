@@ -3,21 +3,38 @@
 // recorded, so the app can show AI spend and stop at an optional monthly budget.
 // The coach itself is a team of specialist agents: see ai-team.js.
 import * as store from './store.js';
-import { today, hhmm, nowIso } from './lib/dates.js';
+import { today, hhmm, nowIso, addDays } from './lib/dates.js';
 import { round } from './lib/html.js';
 import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError } from './ai-providers.js';
 
 export { PROVIDERS, detectProvider, AiError };
 
-// Claude prices in USD per million tokens (input, output, cache read). OpenAI and Gemini prices
-// change too often to ship: the user can enter their model's price in Settings.
+// Prices in USD per million tokens (input, output, cache read), standard paid tier, checked on each
+// company's pricing page on PRICES_CHECKED. They change: anyone can enter their own model price in
+// Settings, and a pull request that updates this table is welcome.
+export const PRICES_CHECKED = '2026-12-08';
 export const MODELS = {
   'claude-opus-5-5': { label: 'Claude Opus 5.5 (most capable)', in: 4, out: 20, cacheRead: 0.2 },
   'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5 (balanced)', in: 2, out: 10, cacheRead: 0.1 },
   'claude-haiku-5-5': { label: 'Claude Haiku 5.5 (cheapest)', in: 0.1, out: 0.5, cacheRead: 0.01 },
 };
+const P = (i, o, c, extra = {}) => ({ in: i, out: o, cacheRead: c, ...extra });
+const KNOWN_PRICES = {
+  // OpenAI: developers.openai.com/api/docs/pricing
+  'gpt-6.2-astra': P(8, 40, 0.4), 'gpt-6.2-sol': P(2, 10, 0.1), 'gpt-6.1-sol': P(2, 10, 0.1), 'gpt-6.1-terra': P(1, 5, 0.05), 'gpt-6-astra': P(10, 50, 1), 'gpt-6-sol': P(2, 10, 0.2), 'gpt-6-luna': P(0.1, 0.5, 0.01),
+  'gpt-5.6-sol': P(5, 30, 0.5), 'gpt-5.6-terra': P(2, 12, 0.2), 'gpt-5.6-luna': P(0.2, 1.2, 0.02), 'gpt-5.5': P(5, 30, 0.5), 'gpt-5.5-pro': P(30, 180, 30), 'gpt-5.4': P(2.5, 15, 0.25), 'gpt-5.4-pro': P(30, 180, 30),
+  'gpt-5.4-mini': P(0.75, 4.5, 0.075), 'gpt-5.4-nano': P(0.2, 1.25, 0.02), 'gpt-5.2': P(1.75, 14, 0.175), 'gpt-5.2-pro': P(21, 168, 21), 'gpt-5.1': P(1.25, 10, 0.125), 'gpt-5': P(1.25, 10, 0.125), 'gpt-5-pro': P(15, 120, 15),
+  'gpt-5-mini': P(0.25, 2, 0.025), 'gpt-5-nano': P(0.05, 0.4, 0.005),
+  // Gemini: ai.google.dev/gemini-api/docs/pricing (paid tier; prompts up to 200K). free: has a free tier.
+  'gemini-4-carbon': P(4, 20, 0.2), 'gemini-4-neon': P(3, 15, 0.15), 'gemini-4-hydrogen': P(1.5, 7.5, 0.075, { free: true }),
+  'gemini-3.8-flash': P(1.5, 7.5, 0.15, { free: true, promo: { in: 0.75, out: 3.75, cacheRead: 0.075, until: '2026-12-31' } }),
+  'gemini-3.6-flash': P(1.5, 7.5, 0.15, { free: true, promo: { in: 0.75, out: 3.75, cacheRead: 0.075, until: '2026-12-31' } }),
+  'gemini-3.5-flash-lite': P(0.3, 2.5, 0.03, { free: true }), 'gemini-3.1-flash-lite': P(0.25, 1.5, 0.025, { free: true }), 'gemini-3.1-pro-preview': P(2, 12, 0.2),
+  'gemini-3-flash-preview': P(0.5, 3, 0.05, { free: true }), 'gemini-2.5-flash-lite': P(0.1, 0.4, 0.01, { free: true }),
+};
+// Web search: $10 per 1,000 on Claude and OpenAI; Gemini includes 5,000 a month.
+const searchUsd = (model = '') => (/gemini/.test(model) ? 0 : 0.01);
 export const DEFAULT_MODEL = 'claude-opus-5-5';
-const WEB_SEARCH_USD = 0.01;
 
 // ---------- keys ----------
 function migrateKeys() {
@@ -64,10 +81,15 @@ export function models(pid = provider()) {
 export function setModels(m, pid = provider()) { const all = store.local('aiModels') || {}; store.setLocal('aiModels', { ...all, [pid]: { ...(all[pid] || {}), ...m } }); }
 export const modelLabel = (id = '') => MODELS[id]?.label.replace(/ \(.*/, '') || id.replace(/^models\//, '');
 
+// Your own price first, then the table (a dated snapshot like gpt-6.2-sol-2026-11-20 uses its base).
 export function priceOf(model) {
-  if (MODELS[model]) return MODELS[model];
   const custom = (store.local('aiPrices') || {})[model];
-  return custom && custom.in != null && custom.out != null ? { in: custom.in, out: custom.out, cacheRead: custom.in * 0.1 } : null;
+  if (custom && custom.in != null && custom.out != null) return { in: custom.in, out: custom.out, cacheRead: custom.in * 0.1, custom: true };
+  const id = String(model || '').replace(/^models\//, '');
+  const table = { ...MODELS, ...KNOWN_PRICES };
+  const k = table[id] || table[Object.keys(table).filter((x) => id.startsWith(`${x}-`)).sort((a, b) => b.length - a.length)[0]];
+  if (!k) return null;
+  return k.promo && today() <= k.promo.until ? { ...k, ...k.promo, promoUntil: k.promo.until } : k;
 }
 export function setPrice(model, price) { store.setLocal('aiPrices', { ...(store.local('aiPrices') || {}), [model]: price }); }
 
@@ -75,7 +97,44 @@ export function setPrice(model, price) { store.setLocal('aiPrices', { ...(store.
 export function costOf(model, u = {}) {
   const p = priceOf(model);
   if (!p) return null;
-  return ((u.input || 0) * p.in + (u.cacheWrite || 0) * p.in * 0.25 + (u.cacheRead || 0) * p.cacheRead + (u.output || 0) * p.out) / 1e6 + (u.searches || 0) * WEB_SEARCH_USD;
+  return ((u.input || 0) * p.in + (u.cacheWrite || 0) * p.in * 0.25 + (u.cacheRead || 0) * p.cacheRead + (u.output || 0) * p.out) / 1e6 + (u.searches || 0) * searchUsd(model);
+}
+
+// ---------- what a month costs ----------
+// Typical tokens per action, sized from this app's own prompts (system + your recent data + tools,
+// thinking included), and how often light / typical / heavy users do each. Once you've used the
+// coach for a few days, projectMonth() uses your real spend instead.
+export const USAGE = {
+  light: { label: 'Light', desc: 'a meal or two a day, a few questions a week', food: 30, labels: 2, chat: 8, week: 2, races: 0 },
+  typical: { label: 'Typical', desc: 'most meals, a question a day, a weekly plan', food: 90, labels: 4, chat: 30, week: 4, races: 1 },
+  heavy: { label: 'Heavy', desc: 'every meal, several chats a day', food: 180, labels: 10, chat: 90, week: 8, races: 3 },
+};
+const PER_ACTION = {
+  food: { tier: 'quick', input: 3000, output: 800 },
+  labels: { tier: 'quick', input: 2500, output: 500 },
+  chat: { tier: 'main', input: 14000, cacheRead: 16000, output: 2500 },
+  week: { tier: 'main', input: 40000, cacheRead: 30000, output: 10000 },
+  races: { tier: 'main', input: 20000, output: 6000, searches: 4 },
+};
+export function estimateMonthly(m = models(), level = 'typical') {
+  const u = USAGE[level];
+  let usd = 0; const missing = new Set();
+  for (const [k, a] of Object.entries(PER_ACTION)) {
+    const model = m[a.tier] || m.main;
+    const c = costOf(model, a);
+    if (c == null) missing.add(model); else usd += c * (u[k] || 0);
+  }
+  return { usd: round(usd, 2), missing: [...missing] };
+}
+// Your own pace: the last 14 days of real spend, scaled to 30 days (needs 3+ days of use).
+export function projectMonth() {
+  const from = addDays(today(), -13);
+  const recs = store.all('ai').filter((r) => r.date >= from && r.purpose !== 'setup');
+  const days = new Set(recs.map((r) => r.date)).size;
+  if (days < 3) return null;
+  const first = recs.reduce((a, r) => (r.date < a ? r.date : a), today());
+  const span = Math.max(7, Math.round((new Date(today()) - new Date(first)) / 864e5) + 1);
+  return round((recs.reduce((a, r) => a + (r.costUsd || 0), 0) / span) * 30, 2);
 }
 
 export function spend() {
@@ -152,6 +211,39 @@ Restaurant meals: assume generous portions and cooking oil. Be honest: low confi
       `Personal food library (id | name | serving | macros):\n${lib || '(empty)'}`],
     messages: [userMsg(parts)] });
   return { ...json(r), costUsd: r.costUsd, model: r.model };
+}
+
+// ---------- a health condition that isn't on the list ----------
+// The person describes it in their own words; the AI turns it into the same shape as the built-in
+// conditions (movement tags to avoid, care tips, warning signs, check-in items), or points to a
+// listed one that matches. Shown for review before anything is saved.
+export async function describeCondition({ text, tags, checkIns, conditions, allergens }) {
+  const schema = {
+    type: 'object', additionalProperties: false,
+    required: ['matchId', 'label', 'weeks', 'avoid', 'caution', 'care', 'food', 'redFlags', 'checkIns', 'foodAvoid', 'seeClinician'],
+    properties: {
+      matchId: { type: 'string', description: 'id of a listed condition that is the same thing, else ""' },
+      label: { type: 'string', description: 'short plain name, max 60 characters' },
+      weeks: { type: 'integer', description: 'how many weeks the avoid list applies from the start date; 0 = for as long as it is ticked' },
+      avoid: { type: 'array', items: { type: 'string', enum: tags } },
+      caution: { type: 'array', items: { type: 'string', enum: tags } },
+      care: { type: 'array', items: { type: 'string' }, description: '2-4 practical training tips, one short sentence each' },
+      food: { type: 'array', items: { type: 'string' }, description: '0-3 eating tips, only if relevant' },
+      redFlags: { type: 'array', items: { type: 'string' }, description: '1-3 warning signs that mean stop and get medical help' },
+      checkIns: { type: 'array', items: { type: 'string', enum: checkIns } },
+      foodAvoid: { type: 'array', items: { type: 'string', enum: allergens } },
+      seeClinician: { type: 'string', description: 'one sentence: who to ask before training, or ""' },
+    },
+  };
+  const r = await turn({ tier: 'main', purpose: 'condition', maxTokens: 3000, effort: 'low', schema,
+    system: [`You turn a health condition, injury or surgery that a person describes into conservative training guardrails for a fitness app. You are not diagnosing; you choose safe defaults that their own clinician can override.
+Prefer "caution" over "avoid" unless guidance is clear. Use "avoid" with weeks > 0 for recovering injuries and surgery, weeks = 0 for ongoing conditions. Keep every text short and plain, no jargon. Never recommend medicines or doses.
+Movement tags (choose from these only): ${tags.join(', ')}.
+Daily check-in items (choose 0-2 that would actually change a day's training): ${checkIns.join(', ')}.
+Listed conditions (id | name). If the description is the same thing as one of these, set matchId to its id:
+${conditions}`],
+    messages: [userMsg(`My condition, in my words: ${String(text).slice(0, 600)}`)] });
+  return { ...json(r), costUsd: r.costUsd };
 }
 
 // ---------- nutrition label from a photo ----------

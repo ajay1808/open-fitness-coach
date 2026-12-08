@@ -245,6 +245,7 @@ input[type=range] { padding: 0; accent-color: var(--ember); }
 
 /* map */
 .map { height: 52dvh; min-height: 300px; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.map.off { height: auto; min-height: 0; border: 0; background: transparent; }
 .empty { text-align: center; padding: 28px 16px; color: var(--muted); }
 .empty h3 { color: var(--ink); margin-bottom: 6px; }
 table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -434,3 +435,28 @@ a.chip.on .muted { color: inherit; opacity: .7; }
 .shop-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .shop-acts .btn.sm { min-height: 30px; padding: 0 6px; font-size: 13px; }
 .shop-acts .sm-select { max-width: 104px; text-overflow: ellipsis; }
+
+/* planned meals: tap for ingredients and amounts */
+details.idea { border-top: 1px solid var(--line); }
+details.idea:first-child { border-top: 0; }
+details.idea > summary.li { border-top: 0; cursor: pointer; list-style: none; }
+details.idea .chev { display: inline-flex; color: var(--muted); transition: transform .15s; flex: none; }
+details.idea[open] .chev { transform: rotate(90deg); }
+.ingr { list-style: none; margin: -4px 0 8px; padding: 0 0 0 28px; display: grid; gap: 6px; font-size: 14px; }
+.ingr li { display: flex; gap: 10px; align-items: baseline; }
+.ingr .q { flex: none; min-width: 118px; font-weight: 600; }
+.ingr .grow { flex: 1; min-width: 0; }
+.dot-have, .dot-low, .dot-out { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 4px; vertical-align: middle; }
+.dot-have { background: var(--good); } .dot-low { background: var(--warn); } .dot-out { background: var(--bad); }
+@media (max-width: 420px) { .ingr li { flex-wrap: wrap; row-gap: 0; } .ingr .q { min-width: 96px; } .ingr li > .small { flex-basis: 100%; padding-left: 106px; } }
+
+/* recovery score */
+.rec { display: flex; gap: 12px; align-items: flex-start; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.rec-dial { --v: 0; --c: var(--good); flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(closest-side, var(--card) 76%, transparent 78% 100%), conic-gradient(var(--c) calc(var(--v) * 1%), var(--line) 0); }
+.rec-dial b { font-size: 20px; }
+.rec-more { margin-top: 6px; } .rec-more > summary { cursor: pointer; color: var(--muted); }
+.rec-parts { display: grid; gap: 6px; margin-top: 8px; }
+.rp { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; }
+.rp .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; } .rp .bar i { display: block; height: 100%; border-radius: 3px; }
+@media (forced-colors: active) { .rec-dial { border: 2px solid CanvasText; } }

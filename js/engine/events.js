@@ -11,6 +11,7 @@ export const EVENT_TYPES = {
   party: { label: 'Party / wedding / festival', activity: 'Event day: rest or a short walk', after: 'easy', diet: 'party', load: 'none' },
   illness: { label: 'Illness', activity: 'Rest. Above-the-neck symptoms only: a gentle walk is OK', after: 'return', diet: 'recovery', load: 'none' },
   injury: { label: 'Injury / pain flare', activity: 'Rest the injured area; pain-free cross-training only', after: 'return', diet: 'normal', load: 'none' },
+  competition: { label: 'Tournament / competition', activity: 'Competition: warm up well, eat and drink between games', after: 'easy', diet: 'normal', load: 'hard' },
   busy: { label: 'Busy / exam / crunch week', activity: 'Minimum dose: 20 min easy run or 15-min strength circuit', after: 'normal', diet: 'simple', load: 'light' },
   other: { label: 'Other', activity: 'Plan paused', after: 'easy', diet: 'normal', load: 'none' },
 };
@@ -23,7 +24,7 @@ export const DIET_MODES = {
   normal: [],
 };
 
-const HARD = (s) => s.type === 'race' || (s.type === 'run' && (s.subtype === 'long' || s.subtype === 'quality')) || (s.type === 'strength' && /lower|full/i.test(s.title)) || (s.type === 'sport' && /game/i.test(s.title));
+const HARD = (s) => s.hard || s.type === 'race' || (s.type === 'run' && (s.subtype === 'long' || s.subtype === 'quality')) || (s.type === 'strength' && /lower|full/i.test(s.title)) || (s.type === 'sport' && /game/i.test(s.title));
 
 export function applyEvents(sessions, events, { from, end }) {
   let out = [...sessions];

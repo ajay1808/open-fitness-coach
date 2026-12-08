@@ -6,6 +6,7 @@
 //  kneeling          weight on the knees
 //  deep-knee-flexion, deep-hip-flexion-loaded, spinal-flexion-loaded, lumbar-extension-loaded
 //  impact (jumps/hops), running, overhead, contact (tackles), sprint
+//  wrist-load (weight on the hands), heavy-strain (heavy breath-holding lifts), single-leg-balance
 // equip: none, db, bench, mat, band, wall, treadmill, kb, pullup, ball, anchor, gym
 // dose: default prescription. step: load increment suggestion (kg per dumbbell).
 
@@ -17,10 +18,10 @@ export const EXERCISES = [
   X('goblet-squat-box', 'Goblet squat to box/bench', 'lower', ['db', 'bench'], [], { sets: 3, reps: '8-12' }, ['Sit back until you touch the bench, don’t rest', 'Stay above parallel', 'Ribs down, squeeze glutes at top'], { step: 2, next: 'goblet-squat' }),
   X('goblet-squat', 'Goblet squat (full depth)', 'lower', ['db'], ['deep-hip-flexion-loaded', 'deep-knee-flexion'], { sets: 3, reps: '8-12' }, ['Elbows inside knees at bottom', 'Neutral spine, no butt wink'], { step: 2, prev: 'goblet-squat-box' }),
   X('db-rdl', 'Dumbbell Romanian deadlift', 'lower', ['db'], [], { sets: 3, reps: '8-12' }, ['Soft knees, push hips back', 'Dumbbells slide down thighs', 'Stop when hamstrings are stretched, spine neutral'], { step: 2, next: 'sl-rdl', why: 'Hamstring and glute strength: key for running economy and pelvic control.' }),
-  X('sl-rdl', 'Single-leg RDL', 'lower', ['db'], [], { sets: 3, reps: '8-10/side' }, ['Hips square to floor', 'Reach back with free leg'], { step: 2, prev: 'db-rdl' }),
+  X('sl-rdl', 'Single-leg RDL', 'lower', ['db'], ['single-leg-balance'], { sets: 3, reps: '8-10/side' }, ['Hips square to floor', 'Reach back with free leg'], { step: 2, prev: 'db-rdl' }),
   X('reverse-lunge', 'Reverse lunge', 'lower', ['db'], [], { sets: 3, reps: '8-10/side' }, ['Step back, lower under control', 'Front shin near vertical', 'Back knee hovers, never slams'], { step: 2, next: 'split-squat' }),
   X('split-squat', 'Split squat', 'lower', ['db'], [], { sets: 3, reps: '8-10/side' }, ['Stay tall, tuck pelvis slightly (posterior tilt)', 'Feel stretch in front of back hip'], { step: 2, next: 'bulgarian-split-squat', why: 'Trains hip extension and stretches hip flexors at the same time: useful for anterior pelvic tilt.' }),
-  X('bulgarian-split-squat', 'Bulgarian split squat', 'lower', ['db', 'bench'], ['deep-knee-flexion'], { sets: 3, reps: '6-10/side' }, ['Rear foot on bench', 'Slight forward lean is fine'], { step: 2, prev: 'split-squat' }),
+  X('bulgarian-split-squat', 'Bulgarian split squat', 'lower', ['db', 'bench'], ['deep-knee-flexion', 'single-leg-balance'], { sets: 3, reps: '6-10/side' }, ['Rear foot on bench', 'Slight forward lean is fine'], { step: 2, prev: 'split-squat' }),
   X('step-up', 'Step-up', 'lower', ['db', 'bench'], [], { sets: 3, reps: '8-10/side' }, ['Drive through the top foot', 'Control the way down'], { step: 2 }),
   X('glute-bridge', 'Glute bridge', 'lower', ['mat'], ['supine'], { sets: 3, reps: '12-15' }, ['Tuck pelvis first (posterior tilt), then lift', 'Ribs down, squeeze glutes 2 s at top', 'Pad under upper back if tailbone is sensitive'], { next: 'sl-glute-bridge', why: 'Glute activation in posterior tilt: the core drill for anterior pelvic tilt.' }),
   X('sl-glute-bridge', 'Single-leg glute bridge', 'lower', ['mat'], ['supine'], { sets: 3, reps: '10/side' }, ['Hips level', 'Push through heel'], { prev: 'glute-bridge', next: 'hip-thrust' }),
@@ -32,13 +33,13 @@ export const EXERCISES = [
   X('copenhagen-long', 'Copenhagen plank (long lever)', 'lower', ['bench'], [], { sets: 2, sec: 20 }, ['Top ankle on bench', 'Straight line head to toe'], { prev: 'copenhagen-short' }),
   X('nordic', 'Nordic hamstring curl (eccentric)', 'lower', ['anchor', 'mat'], ['kneeling'], { sets: 2, reps: '3-6' }, ['Feet anchored under couch/partner', 'Lower as slowly as you can, push back up with hands', 'Thick pad under knees'], { why: 'Nordics roughly halve hamstring strains in football (van der Horst 2015, Petersen 2011).' }),
   X('lateral-band-walk', 'Lateral band walk', 'lower', ['band'], [], { sets: 2, reps: '12/side' }, ['Half squat, toes forward', 'Don’t let knees cave'] ),
-  X('sl-hop-stick', 'Single-leg hop & stick', 'plyo', ['none'], ['impact'], { sets: 3, reps: '5/side' }, ['Land soft, knee over toes, hold 2 s'], { why: 'Landing control: FIFA 11+ part 2.' }),
+  X('sl-hop-stick', 'Single-leg hop & stick', 'plyo', ['none'], ['impact', 'single-leg-balance'], { sets: 3, reps: '5/side' }, ['Land soft, knee over toes, hold 2 s'], { why: 'Landing control: FIFA 11+ part 2.' }),
   X('pogo', 'Pogo hops', 'plyo', ['none'], ['impact'], { sets: 3, reps: '20' }, ['Stiff ankles, quick ground contact'], { why: 'Builds tendon stiffness for running economy.' }),
-  X('skater-hop', 'Skater hops', 'plyo', ['none'], ['impact'], { sets: 3, reps: '6/side' }, ['Stick each landing'] ),
+  X('skater-hop', 'Skater hops', 'plyo', ['none'], ['impact', 'single-leg-balance'], { sets: 3, reps: '6/side' }, ['Stick each landing'] ),
 
   // Upper body
   X('db-bench', 'Dumbbell bench press', 'upper', ['db', 'bench'], ['supine'], { sets: 3, reps: '8-12' }, ['Feet planted, shoulder blades pinned', 'Lower to chest level'], { step: 2 }),
-  X('push-up', 'Push-up', 'upper', ['none'], [], { sets: 3, reps: '8-15' }, ['Body in one line, ribs down (no sag = no APT)', 'Elevate hands to regress'] ),
+  X('push-up', 'Push-up', 'upper', ['none'], ['wrist-load'], { sets: 3, reps: '8-15' }, ['Body in one line, ribs down (no sag = no APT)', 'Elevate hands to regress'] ),
   X('db-row', 'One-arm dumbbell row', 'upper', ['db', 'bench'], [], { sets: 3, reps: '8-12/side' }, ['Hand and knee on bench', 'Pull elbow to hip'], { step: 2 }),
   X('db-ohp', 'Standing dumbbell overhead press', 'upper', ['db'], ['overhead'], { sets: 3, reps: '8-10' }, ['Squeeze glutes, ribs down: don’t arch low back', 'Press slightly in front of head'], { step: 1 }),
   X('db-ohp-seated', 'Seated dumbbell shoulder press', 'upper', ['db', 'bench'], ['overhead', 'seated'], { sets: 3, reps: '8-10' }, ['Back against bench'], { step: 1 }),
@@ -47,7 +48,7 @@ export const EXERCISES = [
 
   // Core
   X('pallof', 'Standing Pallof press', 'core', ['band'], [], { sets: 3, reps: '10/side' }, ['Stand side-on to anchor', 'Press out, resist rotation, ribs down'], { why: 'Anti-rotation core: transfers to cutting and kicking in football.' }),
-  X('bird-dog', 'Bird-dog', 'core', ['mat'], ['kneeling'], { sets: 3, reps: '8/side' }, ['Reach long, no low-back arch', '2 s hold'], { why: 'Trunk control without spinal flexion; use a pad under knees.' }),
+  X('bird-dog', 'Bird-dog', 'core', ['mat'], ['kneeling', 'wrist-load'], { sets: 3, reps: '8/side' }, ['Reach long, no low-back arch', '2 s hold'], { why: 'Trunk control without spinal flexion; use a pad under knees.' }),
   X('dead-bug', 'Dead bug', 'core', ['mat'], ['supine'], { sets: 3, reps: '8/side' }, ['Low back pressed into floor', 'Exhale fully as limbs extend'] ),
   X('side-plank', 'Side plank (on feet)', 'core', ['mat'], [], { sets: 2, sec: 30 }, ['Hips stacked and forward', 'Straight line'] ),
   X('front-plank', 'Front plank with posterior tilt', 'core', ['mat'], [], { sets: 3, sec: 30 }, ['Tuck pelvis, squeeze glutes, ribs down'] ),
@@ -69,11 +70,11 @@ export const EXERCISES = [
   X('backpack-rdl', 'Hip hinge with loaded backpack', 'lower', ['none'], [], { sets: 3, reps: '12-15' }, ['Hold backpack to chest, push hips back'] ),
   X('band-row', 'Band row (anchored in door)', 'upper', ['band'], [], { sets: 3, reps: '12-15' }, ['Elbows to ribs, squeeze shoulder blades'] ),
   X('inverted-row', 'Inverted row under a sturdy table', 'upper', ['none'], [], { sets: 3, reps: '6-12' }, ['Body straight, pull chest to edge'] ),
-  X('pike-push-up', 'Pike push-up', 'upper', ['none'], ['overhead'], { sets: 3, reps: '6-10' }, ['Hips high, head between hands'] ),
+  X('pike-push-up', 'Pike push-up', 'upper', ['none'], ['overhead', 'wrist-load'], { sets: 3, reps: '6-10' }, ['Hips high, head between hands'] ),
   X('kb-swing', 'Kettlebell swing', 'lower', ['kb'], [], { sets: 3, reps: '15' }, ['Hinge, snap hips, arms are ropes'], { step: 4 }),
   X('kb-goblet', 'Kettlebell goblet squat to box', 'lower', ['kb', 'bench'], [], { sets: 3, reps: '8-12' }, ['Elbows in, sit back to box'], { step: 4 }),
-  X('bb-squat', 'Barbell back squat', 'lower', ['barbell'], ['deep-hip-flexion-loaded'], { sets: 3, reps: '5-8' }, ['Brace, break at hips and knees together'], { step: 2.5 }),
-  X('bb-rdl', 'Barbell Romanian deadlift', 'lower', ['barbell'], [], { sets: 3, reps: '6-10' }, ['Bar close to legs, neutral spine'], { step: 2.5 }),
+  X('bb-squat', 'Barbell back squat', 'lower', ['barbell'], ['deep-hip-flexion-loaded', 'heavy-strain'], { sets: 3, reps: '5-8' }, ['Brace, break at hips and knees together'], { step: 2.5 }),
+  X('bb-rdl', 'Barbell Romanian deadlift', 'lower', ['barbell'], ['heavy-strain'], { sets: 3, reps: '6-10' }, ['Bar close to legs, neutral spine'], { step: 2.5 }),
   X('cable-row', 'Cable row (standing or kneeling)', 'upper', ['cable'], [], { sets: 3, reps: '10-12' }, ['Stand to avoid sitting on the seat'], { step: 2.5 }),
   X('lat-pulldown', 'Lat pulldown', 'upper', ['cable'], ['seated'], { sets: 3, reps: '8-12' }, ['Chest up, elbows down to ribs'], { step: 2.5 }),
 
@@ -89,6 +90,12 @@ export const EXERCISES = [
   X('wall-passing', 'Wall passing & first touch', 'sport', ['ball', 'wall'], [], { min: 10 }, ['Both feet, vary distance'] ),
   X('cod-drill', 'Change-of-direction drill (cones)', 'sport', ['none'], ['running', 'sprint'], { sets: 6, sec: 10 }, ['Low hips, short steps into the cut'] ),
   X('pickup-game', 'Pickup / small-sided game', 'sport', ['ball'], ['running', 'sprint', 'contact'], { min: 60 }, ['Warm up with FIFA 11+ first'] ),
+  // Other sports: prevention work
+  X('band-ext-rot', 'Band external rotation', 'upper', ['band'], [], { sets: 2, reps: '12-15' }, ['Elbow at your side on a rolled towel', 'Slow out, slower back'], { why: 'Rotator-cuff strength protects the shoulder in throwing and racket sports.' }),
+  X('wrist-curl', 'Wrist curls and reverse curls', 'upper', ['db'], [], { sets: 2, reps: '15' }, ['Light weight, forearm on your thigh', 'Slow lowering'], { why: 'Forearm strength helps prevent tennis and golfer’s elbow.' }),
+  X('lateral-lunge', 'Lateral lunge', 'lower', ['none'], ['deep-knee-flexion'], { sets: 2, reps: '8/side' }, ['Sit back into the hip, chest up', 'Knee tracks over the toes'] ),
+  X('shadow-footwork', 'Shadow footwork', 'sport', ['none'], ['sprint', 'single-leg-balance'], { sets: 4, sec: 30 }, ['Split-step, move to a corner, recover to the middle', 'Stay low, quick small steps'] ),
+  X('pogo-hops', 'Pogo hops', 'plyo', ['none'], ['impact'], { sets: 3, reps: '15' }, ['Stiff ankles, quick ground contacts', 'Land quietly'], { why: 'Builds springy, resilient calves and Achilles.' }),
 ];
 
 export const EX_BY_ID = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
@@ -114,6 +121,26 @@ export const SESSION_TEMPLATES = {
   mobility: {
     title: 'Posture & mobility (10 min)',
     slots: [['split-hip-flexor', 'half-kneel-hip-flexor'], ['wall-pelvic-tilt'], ['glute-bridge', 'front-plank'], ['ankle-knee-to-wall'], ['thoracic-open-book']],
+    warmup: [],
+  },
+  'racket-prevention': {
+    title: 'Racket sport: footwork and injury prevention',
+    slots: [['shadow-footwork'], ['band-ext-rot', 'band-pull-apart'], ['lateral-lunge', 'reverse-lunge', 'split-squat'], ['sl-hop-stick', 'calf-raise'], ['wrist-curl'], ['pallof', 'side-plank']],
+    warmup: ['worlds-greatest'],
+  },
+  'court-prevention': {
+    title: 'Court sport: landing, ankles and agility',
+    slots: [['pogo-hops', 'calf-raise'], ['sl-hop-stick'], ['skater-hop', 'lateral-lunge'], ['cod-drill'], ['split-squat', 'reverse-lunge'], ['pallof', 'side-plank']],
+    warmup: ['worlds-greatest'],
+  },
+  'swim-dryland': {
+    title: 'Shoulders and core (dryland)',
+    slots: [['band-ext-rot'], ['band-pull-apart'], ['db-row', 'band-row'], ['front-plank', 'bird-dog'], ['side-plank'], ['thoracic-open-book']],
+    warmup: [],
+  },
+  'sport-general': {
+    title: 'Sport: warm-up, agility and injury prevention',
+    slots: [['worlds-greatest'], ['sl-hop-stick', 'calf-raise'], ['lateral-lunge', 'reverse-lunge'], ['band-ext-rot', 'band-pull-apart'], ['pallof', 'side-plank'], ['cod-drill']],
     warmup: [],
   },
   'football-skills': {

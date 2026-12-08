@@ -235,6 +235,12 @@ export const SYNC_STEPS = [
 // ---------- The whole guide for a set of answers ----------
 // answers: { trackers: [], phone: 'iphone'|'android'|null, accounts: [] }
 // Returns sections: { id, title, why?, kind, badge?, steps, alt?: { title, steps, bulk? }, note? }
+const SLEEP_STEPS = [
+  { id: 'sleep-1', t: 'Each morning, tap **Check in** on Today and add when you went to bed and woke up (or just the hours) and how well you slept. 20 seconds.' },
+  { id: 'sleep-2', t: 'Months of sleep in another app? If it exports a **CSV** file (Oura, WHOOP, Samsung Health, AutoSleep, a Fitbit data download and many others do), import it here: the app finds the date, sleep, sleep score, resting heart rate and HRV columns itself.', act: 'import' },
+  { id: 'sleep-3', t: 'Watches and rings that send sleep, HRV and resting heart rate automatically (through intervals.icu): Garmin, COROS, Polar, Suunto, Amazfit, Huawei, Oura and WHOOP.' },
+];
+
 export function buildGuide(answers) {
   const a = { trackers: [], phone: null, accounts: [], ...answers };
   const picked = a.trackers.map((id) => TRACKER_BY_ID[id]).filter(Boolean);
@@ -268,6 +274,13 @@ export function buildGuide(answers) {
 
   // Strava alongside a watch: say why the watch should connect directly.
   if (a.trackers.includes('strava') && auto.length) sections[0].note = 'Connect your watch to intervals.icu directly, not through Strava: activities that reach intervals.icu only via Strava can’t be passed on to this app.';
+
+  // Sleep: when no connected watch or ring brings it, the morning check-in or a sleep CSV does.
+  if (!auto.some((t) => t.brings.includes('wellness'))) {
+    const noSleep = real.filter((t) => !t.brings.includes('wellness') && t.group !== 'Phone');
+    sections.push({ id: 'sleep', title: 'Sleep and recovery', kind: 'hand', steps: SLEEP_STEPS,
+      why: `${noSleep.length ? `${noSleep.map((t) => t.name).join(', ')} can’t pass sleep to this app automatically. ` : ''}Your daily recovery score works from the morning check-in, and gets sharper with sleep and heart-rate data from a file.` });
+  }
 
   // Always: logging by hand works.
   sections.push({ id: 'hand', title: real.length ? 'Anything else: log it by hand' : 'Log by hand', kind: 'hand', steps: LOG_BY_HAND,

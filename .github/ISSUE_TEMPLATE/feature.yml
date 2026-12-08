@@ -1,0 +1,27 @@
+name: Idea
+description: Suggest a feature or a change to how something works.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would help
+      description: The situation you're in and what's hard about it today. "I train for badminton and the plan…" is more useful than a finished design.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+  - type: textarea
+    id: others
+    attributes:
+      label: Who else it helps
+      description: Defaults have to suit many people (any sport, diet, region, body). Would this work for someone unlike you?
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Fits the project
+      options:
+        - label: It works without a server (data stays on the device, or in the user's own storage)
+        - label: If it needs an outside service, it can be off until the user turns it on

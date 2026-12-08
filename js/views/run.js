@@ -95,7 +95,8 @@ const offCard = (id, what) => html`<div class="empty small"><p><b>${what} is off
 async function initMap(root) {
   const el = $('#map', root);
   const loc = app.profile()?.location;
-  if (!allowed('maps')) { el.innerHTML = String(offCard('maps', 'The map')); return; }
+  if (!allowed('maps')) { el.classList.add('off'); el.innerHTML = String(offCard('maps', 'The map')); return; }
+  el.classList.remove('off');
   el.innerHTML = '';
   try {
     loadCss(`${ML}.css`, ML_SRI.css);

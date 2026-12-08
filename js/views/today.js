@@ -4,15 +4,16 @@ import { backupNudge, snoozeBackupNudge } from '../flows/backup-ui.js';
 import * as app from '../app.js';
 import * as ai from '../ai.js';
 import { today, addDays, fmtDate, range, mondayOf, DOW_SHORT, diffDays, relDay } from '../lib/dates.js';
-import { dailyFeedback, readiness } from '../engine/coach.js';
+import { dailyFeedback, recurring } from '../engine/coach.js';
 import { dayTotals } from '../engine/nutrition.js';
 import { gapFillers } from '../engine/mealplan.js';
 import { DIET_MODES } from '../engine/events.js';
 import { medicationNotes } from '../data/medications.js';
 import { DISCLAIMER_SHORT } from '../data/legal.js';
-import { html, icon, ring, animateRings, msgList, round, U } from '../ui.js';
+import { html, icon, ring, animateRings, msgList, round, U, toast } from '../ui.js';
 import { sessionCard, handleSessionClick, checkInSheet, restrictionsFor } from '../flows/train.js';
-import { quickBar, bindQuickBar, mealList, handleMealClick, logTemplate } from '../flows/food.js';
+import { quickBar, bindQuickBar, mealList, handleMealClick, logTemplate, mealIdea } from '../flows/food.js';
+import { insightCard, insightClick } from '../flows/insights.js';
 import { hydrateBriefs } from '../flows/weather.js';
 import { nextStep, md } from '../flows/device-guide.js';
 import { installCard, installClick, platform } from '../flows/install.js';
@@ -39,7 +40,7 @@ export function render() {
   const sessions = plan.filter((s) => s.status !== 'moved');
   const training = sessions.filter((s) => s.type !== 'event');
   const event = sessions.find((s) => s.type === 'event');
-  const ready = metric ? readiness(metric, [], store.between('metric', addDays(d, -21), d)) : null;
+  const ready = app.readinessFor(d);
   const remaining = { protein: t.protein[0] - tot.protein, fiber: t.fiber[0] - tot.fiber, kcal: t.kcal[1] - tot.kcal, probiotic: t.probiotic - tot.probiotic };
   const fillers = remaining.protein > 10 || remaining.fiber > 5 || (t.probiotic > 0 && remaining.probiotic > 0) ? gapFillers({ remaining, diet: p.diet, pantry: app.pantryStatusMap(), foods: app.library(), limit: 3 }) : [];
   const notes = store.byDate('coachnote', d);
@@ -66,7 +67,9 @@ export function render() {
     </div>
   </section>
 
+  ${readyCard(d, ready)}
   ${oneNudge()}
+  ${d === today() ? learnedNudge() : ''}
   <div class="section"><h2>Training</h2><span class="spacer"></span><a class="btn ghost sm" href="#/train">Plan ${icon('right', 16)}</a></div>
   ${event ? html`<div class="bib event"><div class="band"></div><div class="inner"><div class="small muted">${icon('calendar', 16)} Life event</div><div class="title">${event.title}</div><div class="muted">${event.subtitle}</div>
     ${(DIET_MODES[event.dietMode] || []).length ? html`<ul class="small" style="padding-left:18px;margin:10px 0 0">${DIET_MODES[event.dietMode].map((x) => html`<li>${x}</li>`)}</ul>` : ''}</div></div>` : ''}
@@ -76,16 +79,12 @@ export function render() {
     ${meds.map((m) => html`<p class="small" style="margin:8px 0 0"><b>${m.med.name}:</b> ${m.training.join(' · ')}</p>`)}<p class="small muted" style="margin-top:6px">General reminders, not medical advice. Your prescriber or pharmacist knows your situation.</p></details>` : ''}
   ${care.length && training.length ? html`<p class="small muted" style="margin-top:8px">${icon('heart', 14)} ${care[0]}</p>` : ''}
 
-  <div class="card" style="margin-top:12px">
-    ${ready ? html`<div class="row"><span class="pill ${ready.level === 'green' ? 'good' : ready.level === 'amber' ? 'warning' : 'bad'}">${ready.level === 'green' ? 'Green' : ready.level === 'amber' ? 'Amber' : 'Red'}</span><div class="grow small">${ready.text}</div><button class="btn ghost sm" data-act="checkin" type="button">Edit</button></div>`
-      : html`<div class="row"><div class="grow"><b>Morning check-in</b><div class="small muted">Sleep, energy, soreness${restrictionsFor(d).checkIns.map((c) => `, ${c.label.replace(/ \(.*\)$/, '').toLowerCase()}`).join('')}, weight. 20 seconds.</div></div><button class="btn teal sm" data-act="checkin" type="button">Check in</button></div>`}
-  </div>
 
   <div class="section"><h2>Food</h2><span class="spacer"></span><a class="btn ghost sm" href="#/food">Details ${icon('right', 16)}</a></div>
   ${quickBar()}
   <div class="card" style="margin-top:10px">${mealList(meals)}</div>
   ${fillers.length ? html`<div class="card" style="margin-top:10px"><b>Close today’s gaps</b><div class="small muted">Still need ${remaining.protein > 0 ? `${round(remaining.protein)} g protein` : ''}${remaining.fiber > 0 ? `${remaining.protein > 0 ? ', ' : ''}${round(remaining.fiber)} g fiber` : ''}${remaining.probiotic > 0 ? `, ${round(remaining.probiotic, 1)} probiotic` : ''} with ~${Math.max(0, round(remaining.kcal, -1))} kcal left.</div>
-    <div class="list">${fillers.map((m) => html`<div class="li"><div class="grow"><div class="t">${m.title}</div><div class="s">${round(m.macros.kcal)} kcal · ${round(m.macros.protein)} g P · ${round(m.macros.fiber, 1)} g fib${m.macros.probiotic ? ' · probiotic' : ''}</div>${m.missing?.length ? html`<div class="s" style="color:var(--warn)">Out of: ${m.missing.join(', ')}</div>` : ''}</div><button class="btn sm" data-act="log-tpl" data-tpl="${m.id}" data-slot="${m.slots[0]}" type="button">Log</button></div>`)}</div></div>` : ''}
+    <div class="list">${fillers.map((m) => mealIdea(m))}</div></div>` : ''}
 
   <div class="section"><h2>Coach</h2><span class="spacer"></span><a class="btn ghost sm" href="#/coach">Ask ${icon('right', 16)}</a></div>
   <div>${msgList(fb.messages)}${notes.map((n) => html`<div class="msg info">${icon('sparkles', 18)}<div>${n.text}</div></div>`)}</div>
@@ -97,6 +96,52 @@ export function render() {
   })}</div>
   ${upcoming.length ? html`<div class="card" style="margin-top:12px"><b>Coming up</b><div class="list">${upcoming.slice(0, 4).map((x) => html`<div class="li">${icon(x.kind === 'race' ? 'trophy' : 'calendar', 18)}<div class="grow"><div class="t">${x.name || x.title}</div><div class="s">${relDay(x.start || x.date)}${x.kind === 'race' ? ` · ${U.d(x.distanceKm)} · ${x.priority || ''} race` : ''}</div></div></div>`)}</div></div>` : ''}
   <p class="disclaimer">${DISCLAIMER_SHORT} <a href="#/settings?s=legal">More</a></p>`;
+}
+
+// Readiness from today's check-in, what it changed in the plan (with Undo), and a nudge when the
+// same problem keeps coming back.
+// Recovery score from sleep, HRV / resting HR (watch or ring), training load and how you feel.
+function recoveryRow(d) {
+  const r = app.recoveryFor(d);
+  if (!r) return '';
+  const tr = app.recoveryTrendFor(d);
+  const col = (v) => (v >= 70 ? 'var(--good)' : v >= 45 ? 'var(--warn)' : 'var(--bad)');
+  const delta = tr.avg != null && tr.n >= 3 ? r.score - tr.avg : null;
+  return html`<div class="rec">
+    <div class="rec-dial" style="--v:${r.score};--c:${col(r.score)}" role="img" aria-label="Recovery ${r.score} out of 100: ${r.band.label}"><b class="num">${r.score}</b></div>
+    <div class="grow">
+      <div class="row wrap" style="gap:6px"><b>Recovery ${r.band.label.toLowerCase()}</b><span class="spacer"></span>${delta != null ? html`<span class="small muted">7-day average ${tr.avg}${Math.abs(delta) >= 5 ? ` · today ${delta > 0 ? '+' : ''}${delta}` : ''}</span>` : ''}</div>
+      <div class="small">${r.advice}</div>
+      <details class="small rec-more"><summary>What it’s based on${r.confidence === 'low' ? ': add sleep, or connect a watch, for a sharper score' : ''}</summary>
+        <div class="rec-parts">${r.parts.filter((p) => p.weight).map((p) => html`<div class="rp"><span>${p.label}</span><span class="bar" aria-hidden="true"><i style="width:${p.score}%;background:${col(p.score)}"></i></span><span class="muted">${p.value}</span></div>`)}</div>
+        ${r.learning.length ? html`<p class="muted" style="margin:6px 0 0">Learning your normal ${r.learning.join(' and ')}: it counts after a week of readings.</p>` : ''}
+        <p class="muted" style="margin:6px 0 0">A training guide from your own numbers, not a medical measure.</p>
+      </details>
+    </div></div>`;
+}
+
+// One thing the app learned that it can fix for you (the rest are on Progress).
+function learnedNudge() {
+  const x = app.insights().find((i) => i.patch);
+  return x ? html`<div style="margin-top:12px">${insightCard(x, { compact: true })}</div>` : '';
+}
+
+function readyCard(d, ready) {
+  if (!ready) return html`<div class="card" style="margin-top:12px"><div class="row"><div class="grow"><b>Morning check-in</b><div class="small muted">Sleep, energy, soreness${app.checkInItems(d).map((c) => `, ${c.label.replace(/ \(.*\)$/, '').toLowerCase()}`).join('')}. 20 seconds.</div></div><button class="btn teal sm" data-act="checkin" type="button">Check in</button></div></div>`;
+  const pill = { green: ['good', 'Green'], amber: ['warning', 'Amber'], red: ['bad', ready.mode === 'stop' ? 'Stop' : 'Red'] }[ready.level];
+  const changed = [d, addDays(d, 1)].flatMap((x) => app.planFor(x)).filter((s) => s.adapted?.on === d);
+  const again = recurring(store.between('metric', addDays(d, -6), d), app.checkInItems(d));
+  const m = app.metricFor(d) || {};
+  const asked = m.energy != null || m.soreness != null || m.sleepQ != null || m.ill != null;
+  return html`<div class="card" style="margin-top:12px">
+    ${recoveryRow(d)}
+    <div class="row" style="align-items:flex-start"><span class="pill ${pill[0]}">${pill[1]}</span><div class="grow small">${ready.text}</div><button class="btn ${asked ? 'ghost' : 'teal'} sm" data-act="checkin" type="button">${asked ? 'Edit' : 'Check in'}</button></div>
+    ${changed.length ? html`<div class="small" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><b>Plan changed</b><ul style="margin:4px 0 0;padding-left:18px">${changed.map((s) => html`<li>${s.date !== d ? 'Tomorrow: ' : ''}${s.adapted.change}</li>`)}</ul>
+      <button class="btn ghost sm" data-act="undo-adapt" type="button" style="margin-top:6px">${icon('left', 14)} Keep the original plan</button></div>`
+      : m.adaptOff && ready.level !== 'green' ? html`<p class="small muted" style="margin:8px 0 0">You kept the original plan today. Go by how it feels and stop if it hurts.</p>` : ''}
+    ${again.length ? html`<div class="msg warning" style="margin-top:10px">${icon('alert', 18)}<div><b>${again.map((a) => a.label.replace(/ \(.*\)$/, '')).join(', ')}: ${again[0].days} of the last 7 days.</b> That’s more than a one-day blip. Add an injury or illness break so the plan eases you back over several days, and check in with a physio or doctor if it isn’t settling.
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-act="add-break" type="button">${icon('calendar', 14)} Add a break</button></div></div></div>` : ''}
+  </div>`;
 }
 
 // Unfinished device setup: one line with the next step, until done or dismissed.
@@ -133,9 +178,12 @@ export function bind(root, params, { enter }) {
   bindQuickBar(root);
   hydrateBriefs(root);
   root.onclick = async (e) => {
+    if (await insightClick(e)) return;
     if (handleSessionClick(e) || handleMealClick(e) || (await installClick(e))) return;
     const b = e.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'checkin') checkInSheet(today());
+    if (b.dataset.act === 'undo-adapt') { await app.undoAdapt(today()); toast('Original plan back. Go by feel, and stop if it hurts.'); }
+    if (b.dataset.act === 'add-break') { const { eventSheet } = await import('../flows/train.js'); const ill = (app.metricFor(today()) || {}).ill; eventSheet({ type: ill ? 'illness' : 'injury', start: today(), end: addDays(today(), 2) }); }
     if (b.dataset.act === 'backup-later') { snoozeBackupNudge(); b.closest('.nudge')?.remove(); }
     if (b.dataset.act === 'ai-nudge-off') { store.setLocal('aiNudgeOff', true); b.closest('.nudge')?.remove(); }
     if (b.dataset.act === 'nudge-off') { store.setLocal('setupNudgeOff', b.dataset.sec); b.closest('.nudge')?.remove(); }

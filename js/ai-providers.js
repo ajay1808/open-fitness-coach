@@ -11,13 +11,16 @@
 export const PROVIDERS = {
   anthropic: { id: 'anthropic', name: 'Claude', company: 'Anthropic', hint: 'sk-ant-…', host: 'api.anthropic.com',
     keysUrl: 'https://platform.claude.com/settings/keys', pricingUrl: 'https://claude.com/pricing#api', billing: 'platform.claude.com → Billing',
-    signupUrl: 'https://platform.claude.com/', billingUrl: 'https://platform.claude.com/settings/billing' },
+    signupUrl: 'https://platform.claude.com/', billingUrl: 'https://platform.claude.com/settings/billing',
+    prefer: { main: ['claude-opus-5-5', 'claude-sonnet-5-5'], quick: ['claude-haiku-5-5', 'claude-sonnet-5-5'] } },
   openai: { id: 'openai', name: 'OpenAI (GPT)', company: 'OpenAI', hint: 'sk-…', host: 'api.openai.com',
     keysUrl: 'https://platform.openai.com/api-keys', pricingUrl: 'https://openai.com/api/pricing/', billing: 'platform.openai.com → Billing',
-    signupUrl: 'https://platform.openai.com/signup', billingUrl: 'https://platform.openai.com/settings/organization/billing/overview' },
+    signupUrl: 'https://platform.openai.com/signup', billingUrl: 'https://platform.openai.com/settings/organization/billing/overview',
+    prefer: { main: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra'], quick: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.4-mini', 'gpt-5-mini'] } },
   gemini: { id: 'gemini', name: 'Gemini', company: 'Google', hint: 'AIza…', host: 'generativelanguage.googleapis.com',
     keysUrl: 'https://aistudio.google.com/apikey', pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing', billing: 'aistudio.google.com → Billing',
-    signupUrl: 'https://aistudio.google.com/apikey', billingUrl: 'https://aistudio.google.com/apikey' },
+    signupUrl: 'https://aistudio.google.com/apikey', billingUrl: 'https://aistudio.google.com/apikey',
+    prefer: { main: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.1-pro-preview'], quick: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] } },
 };
 
 export function detectProvider(key = '') {
@@ -152,8 +155,9 @@ const openai = {
     const ids = models.map((m) => m.id);
     const small = /mini|nano|luna|terra|lite/;
     const list = [...models].sort(byNewest);
-    const main = list.find((m) => !small.test(m.id) && !/\d{4}-\d{2}-\d{2}/.test(m.id))?.id || list[0]?.id;
-    const quick = list.find((m) => /mini|terra/.test(m.id) && !/\d{4}-\d{2}-\d{2}/.test(m.id))?.id || main;
+    const pref = (k) => PROVIDERS.openai.prefer[k].find((x) => ids.includes(x));
+    const main = pref('main') || list.find((m) => !small.test(m.id) && !/\d{4}-\d{2}-\d{2}|astra|pro/.test(m.id))?.id || list[0]?.id;
+    const quick = pref('quick') || list.find((m) => /mini|luna/.test(m.id) && !/\d{4}-\d{2}-\d{2}/.test(m.id))?.id || main;
     return { main: known?.main && ids.includes(known.main) ? known.main : main, quick: known?.quick && ids.includes(known.quick) ? known.quick : quick };
   },
   user(parts) {
@@ -211,8 +215,9 @@ const gemini = {
   pickDefaults(models, known) {
     const ids = models.map((m) => m.id);
     const list = [...models].sort(byNewest);
-    const main = list.find((m) => /pro/.test(m.id) && !/\d{4}-\d{2}-\d{2}|exp/.test(m.id))?.id || list.find((m) => /pro/.test(m.id))?.id || list[0]?.id;
-    const quick = list.find((m) => /flash/.test(m.id) && !/lite|exp|\d{4}-\d{2}-\d{2}/.test(m.id))?.id || list.find((m) => /flash/.test(m.id))?.id || main;
+    const pref = (k) => PROVIDERS.gemini.prefer[k].find((x) => ids.includes(x));
+    const main = pref('main') || list.find((m) => /pro|neon/.test(m.id) && !/\d{4}-\d{2}-\d{2}|exp/.test(m.id))?.id || list.find((m) => /pro/.test(m.id))?.id || list[0]?.id;
+    const quick = pref('quick') || list.find((m) => /flash/.test(m.id) && !/lite|exp|\d{4}-\d{2}-\d{2}/.test(m.id))?.id || list.find((m) => /flash/.test(m.id))?.id || main;
     return { main: known?.main && ids.includes(known.main) ? known.main : main, quick: known?.quick && ids.includes(known.quick) ? known.quick : quick };
   },
   user(parts) {

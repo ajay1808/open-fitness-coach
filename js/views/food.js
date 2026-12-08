@@ -7,7 +7,7 @@ import { dayTotals } from '../engine/nutrition.js';
 import { DIET_MODES } from '../engine/events.js';
 import { medicationNotes } from '../data/medications.js';
 import { html, icon, meter, msgList, round, sheet, toast, busy } from '../ui.js';
-import { quickBar, bindQuickBar, mealList, handleMealClick, searchSheet, foodSheet, barcodeSheet, logTemplate, deleteFood, SLOTS } from '../flows/food.js';
+import { quickBar, bindQuickBar, mealList, handleMealClick, searchSheet, foodSheet, barcodeSheet, logTemplate, mealIdea, deleteFood, SLOTS } from '../flows/food.js';
 
 export const title = 'Food';
 
@@ -57,7 +57,7 @@ export function render(params) {
   <div class="section"><h2>Suggested plan</h2><span class="spacer"></span>
     ${event ? '' : html`<button class="btn ghost sm" data-act="shuffle" type="button">${icon('refresh', 16)} Shuffle</button>`}<a class="btn ghost sm" href="#/shop">${icon('cart', 16)} Shopping</a></div>
   ${event ? html`<div class="card"><b>${event.title}: ${event.dietMode} mode</b><ul class="small" style="padding-left:18px">${(DIET_MODES[event.dietMode] || ['Eat normally, protein at every meal']).map((x) => html`<li>${x}</li>`)}</ul></div>`
-    : mp.meals?.length ? html`<div class="card"><div class="list">${mp.meals.map((x) => html`<div class="li"><div class="grow"><div class="t">${x.title}</div><div class="s">${x.slot} · ${round(x.macros.kcal)} kcal · ${round(x.macros.protein)} g P · ${round(x.macros.fiber, 1)} g fib${x.macros.probiotic ? ' · probiotic' : ''}${x.prep ? ` · ${x.prep} min` : ''}</div></div><button class="btn sm" data-act="log-tpl" data-tpl="${x.templateId}" data-slot="${x.slot}" data-scale="${x.scale || 1}" type="button">Log</button></div>`)}</div>
+    : mp.meals?.length ? html`<div class="card"><p class="small muted" style="margin:0 0 2px">Tap a meal for its ingredients and amounts.</p><div class="list">${mp.meals.map((x) => mealIdea(x))}</div>
       ${mp.totals ? html`<p class="small muted" style="margin-top:8px">Plan total: ${round(mp.totals.kcal)} kcal · ${round(mp.totals.protein)} g protein · ${round(mp.totals.fiber)} g fiber · ${round(mp.totals.probiotic, 1)} probiotic. ${mp.generated ? 'Built from your diet, cuisines and pantry.' : 'Saved plan.'}</p>` : ''}
       ${mp.generated ? html`<button class="btn sm" data-act="keep" type="button">${icon('lock', 16)} Keep this plan</button>` : ''}</div>`
       : html`<div class="card small muted">No meal templates fit your diet settings yet: check Settings → Food.</div>`}`;

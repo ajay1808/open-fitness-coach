@@ -10,6 +10,35 @@ Thanks for helping. Issues and pull requests are welcome: bugs, new device guide
 - **No build step.** Plain ES modules. Third-party code is vendored with its license header, or loaded on demand with a pinned version and SRI.
 - **Health content** stays general and cites sources (`docs/METHODS.md`). It is not medical advice.
 
+## Where things live
+
+Most contributions are data, and each kind has its own file with the format described at the top. No other code needs to change.
+
+| To add or fix | Edit | Good sources |
+|---|---|---|
+| A grocery store, region or pack size | `js/data/stores.js` | The store's own site or app |
+| A food | `js/data/foods.js` | USDA FoodData Central, the product label |
+| A meal idea | `js/data/meals.js` | Built from foods already in the library |
+| A health condition (searchable in Settings → Health) | `js/data/conditions.js` | NHS, CDC, ACSM, ACOG, specialty societies |
+| A daily check-in item | `js/data/checkins.js` | Same as conditions; prefer the milder `mode` |
+| A sport or main activity | `js/data/activities.js` | National governing bodies, injury-prevention programs (e.g. FIFA 11+) |
+| An exercise or warm-up | `js/data/exercises.js` | Physio or coaching references |
+| A medicine caution | `js/data/medications.js` | Drug labels, national formularies |
+| A race | `js/data/races.js` | The race's official page (aggregators: mark `confidence: 'aggregator'`) |
+| A watch, ring or app guide | `js/data/devices.js`, then `node tools/gen-devices-doc.mjs` | The maker's help pages |
+
+The engine (plans, targets, recovery, load, patterns) is in `js/engine/`, screens in `js/views/`, and shared flows in `js/flows/`. `docs/METHODS.md` explains every formula and where it comes from; update it when you change one.
+
+## Good first contributions
+
+- Pack sizes and chains for a region you shop in.
+- A food you eat often that isn't in the library.
+- A sport you play, with its usual sessions and warm-up.
+- A sleep CSV from your tracker that doesn't import: open an issue with the **header row only** (no data rows).
+- Anything that reads unclearly on a phone.
+
+Open an issue first for bigger changes so we can agree on the approach.
+
 ## Before you open a pull request
 
 ```bash
@@ -21,4 +50,6 @@ Then try your change in the app (`npm run serve`, open http://localhost:5173) on
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). Be kind and assume good faith. Report problems to the maintainer through GitHub's private reporting (see [SECURITY.md](SECURITY.md)).
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1). Be kind and assume good faith.
+
+Every pull request runs `.github/workflows/test.yml` (syntax check and self-test). By contributing you agree your work is released under the [MIT license](LICENSE).

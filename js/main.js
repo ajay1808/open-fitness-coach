@@ -10,6 +10,8 @@ import * as todayView from './views/today.js';
 import * as foodView from './views/food.js';
 import * as trainView from './views/train.js';
 import * as runView from './views/run.js';
+import * as activityView from './views/activity.js';
+import { mainActivity } from './data/activities.js';
 import * as progressView from './views/progress.js';
 import * as coachView from './views/coach.js';
 import * as shopView from './views/shop.js';
@@ -17,7 +19,7 @@ import * as racesView from './views/races.js';
 import * as settingsView from './views/settings.js';
 import * as welcomeView from './views/welcome.js';
 
-const VIEWS = { today: todayView, food: foodView, train: trainView, run: runView, progress: progressView, coach: coachView, shop: shopView, races: racesView, settings: settingsView, welcome: welcomeView };
+const VIEWS = { today: todayView, food: foodView, train: trainView, run: runView, activity: activityView, progress: progressView, coach: coachView, shop: shopView, races: racesView, settings: settingsView, welcome: welcomeView };
 const TABS = [['today', 'Today', 'today'], ['food', 'Food', 'food'], ['train', 'Train', 'train'], ['run', 'Run', 'run'], ['progress', 'Progress', 'progress'], ['coach', 'Coach', 'coach']];
 const TAB_OF = { shop: 'food', races: 'train' };
 
@@ -57,6 +59,7 @@ function render({ enter = false } = {}) {
   let cleanup = null;
   try { cleanup = view.bind?.(el, params, { enter }); } catch (e) { console.error(e); }
   current = { name, params, view, cleanup };
+  drawNav();
   const tab = TAB_OF[name] || name;
   document.querySelectorAll('.tab').forEach((t) => { if (t.dataset.tab === tab) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
   document.title = `${view.title || 'Coach'} · Open Fitness Coach`;
@@ -72,8 +75,19 @@ function scheduleRender() {
   }, 90);
 }
 
+// The fourth tab follows your main activity: Run, Badminton, Ride, Fitness…
+let navKey = '';
+function drawNav() {
+  const a = mainActivity(store.profile() || {});
+  const tabs = TABS.map((t) => (t[0] === 'run' ? (a.view === 'run' ? ['run', a.tab, 'run'] : ['activity', a.tab, a.icon]) : t));
+  const key = JSON.stringify(tabs);
+  if (key === navKey) return;
+  navKey = key;
+  $('#nav').innerHTML = String(html`${tabs.map(([id, label, ic]) => html`<a class="tab" data-tab="${id}" href="#/${id}">${icon(ic, 22)}<span>${label}</span></a>`)}`);
+}
+
 function buildChrome() {
-  $('#nav').innerHTML = String(html`${TABS.map(([id, label, ic]) => html`<a class="tab" data-tab="${id}" href="#/${id}">${icon(ic, 22)}<span>${label}</span></a>`)}`);
+  drawNav();
   $('#settings-btn').innerHTML = String(icon('settings', 22));
   const top = $('#top');
   addEventListener('scroll', () => top.classList.toggle('scrolled', scrollY > 4), { passive: true });

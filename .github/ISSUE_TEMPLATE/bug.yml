@@ -1,0 +1,46 @@
+name: Bug
+description: Something in the app is broken or wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Please leave out personal data**: no names, emails, health details, screenshots with your own numbers, API keys or tokens. Made-up values that show the problem are perfect.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+      placeholder: |
+        1. Open Food → Meal plan
+        2. Tap a meal
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Phone (installed app)
+        - Phone (browser)
+        - Computer (browser)
+        - Command line (fitctl)
+        - Self-hosted copy
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      placeholder: e.g. iPhone 15, iOS 19, Safari / Pixel 9, Chrome
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Settings → Appearance, install & about shows it at the bottom.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Console errors, a CSV header row (no data rows), the activity or store you picked…

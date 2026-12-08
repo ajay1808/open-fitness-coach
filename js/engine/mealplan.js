@@ -18,6 +18,45 @@ export function mealMacros(tpl, foods = FOOD_BY_ID, scale = 1) {
   return t;
 }
 
+// ---------- what goes in a meal, and how much ----------
+// Servings are written the way a label or recipe says them ("¾ cup (170 g)", "1 egg", "100 g");
+// these scale one to a meal's quantity and portion: 1.5 × "¾ cup (170 g)" → "1¼ cups (255 g)".
+const FRAC = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 0.125 };
+const SAME = new Set(['g', 'ml', 'oz', 'lb', 'kg', 'tbsp', 'tsp', 'medium', 'large', 'small', 'fruit']);
+const COUNTED = /^(egg|idli|dosa|roti|tortilla|slice|patty|roll|piece|square|scoop|bottle|can|bar)s?$/;
+export function fracText(x, step = 0.25) {
+  const v = Math.max(step, Math.round(x / step) * step);
+  const w = Math.floor(v + 1e-9), f = v - w;
+  const fc = f < 0.01 ? '' : f < 0.3 ? '¼' : f < 0.6 ? '½' : '¾';
+  return `${w || !fc ? w : ''}${fc}`;
+}
+const plural = (w, n) => (n <= 1 || SAME.has(w) || /s$/.test(w) ? w : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`);
+const metricRound = (v) => (v < 20 ? Math.round(v) : Math.round(v / 5) * 5);
+export function portionText(serving = '', q = 1) {
+  const m = String(serving).trim().match(/^(\d+(?:\.\d+)?|[¼½¾⅓⅔⅛])\s*(.*)$/);
+  if (!m) return q === 1 ? serving : `${fracText(q)} × ${serving}`;
+  let total = (FRAC[m[1]] ?? Number(m[1])) * q;
+  const paren = m[2].match(/\((~?)(\d+(?:\.\d+)?)\s*(g|ml)([^)]*)\)/);
+  let [unit = '', ...rest] = m[2].replace(/\(.*\)/, '').trim().split(/\s+/);
+  // small amounts read better in spoons: ⅛ cup → 2 tbsp, ½ tbsp → 1½ tsp
+  if (/^cups?$/.test(unit) && total < 0.25) { unit = 'tbsp'; total *= 16; }
+  if (unit === 'tbsp' && total < 1) { unit = 'tsp'; total *= 3; }
+  if (total <= 1 && !SAME.has(unit)) unit = unit.replace(/ies$/, 'y').replace(/([^s])s$/, '$1'); // "2 cups" × ½ → "1 cup"
+  const metric = /^(g|ml)$/.test(unit);
+  const amount = metric ? metricRound(total) : fracText(total, COUNTED.test(unit) ? 0.5 : unit === 'tsp' ? 0.5 : 0.25);
+  const grams = paren ? ` (${paren[1]}${q === 1 ? paren[2] : metricRound(Number(paren[2]) * q)} ${paren[3]}${paren[4]})` : '';
+  return [amount, plural(unit, total), ...rest].filter(Boolean).join(' ') + grams;
+}
+// [{ id, name, amount, kcal, protein }] for a meal template at a portion scale.
+export function ingredients(tpl, scale = 1, foods = FOOD_BY_ID) {
+  return (tpl?.items || []).map(([id, qty]) => {
+    const f = foods[id];
+    if (!f) return null;
+    const q = qty * scale;
+    return { id, name: f.name, amount: portionText(f.serving, q), kcal: Math.round(f.kcal * q), protein: round(f.protein * q, 1), mine: !!f.personal };
+  }).filter(Boolean);
+}
+
 export function allowedMeals(diet, foods = FOOD_BY_ID) {
   const cuisines = diet?.cuisines?.length ? new Set(diet.cuisines) : null;
   // dislikes: comma-separated words ("mushroom, tofu"); maxPrepMin: skip meals that take longer

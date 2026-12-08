@@ -11,6 +11,7 @@ import { unzip, gunzip } from '../lib/unzip.js';
 import { lineLength, simplify, climb } from '../engine/routing.js';
 import { addDays, today } from '../lib/dates.js';
 import { round } from '../lib/html.js';
+import { parseWellnessCsv } from '../lib/wellness-csv.js';
 
 // ---------- normalizing ----------
 const TYPE_OF = {
@@ -114,13 +115,22 @@ async function parseOne(name, bytes) {
 const ACTIVITY_FILE = /\.(fit|tcx|gpx)(\.gz)?$/i;
 
 // files: File[] (any mix of .fit/.tcx/.gpx/.gz/.zip). Only activities on/after `since` are kept.
+// Sleep / recovery CSVs: any loose .csv, and inside a zip only the ones that look like sleep or wellness.
+const WELLNESS_IN_ZIP = /(sleep|wellness|readiness|recovery|hrv|heart.?rate|physiolog|oura|whoop|autosleep)[^/]*\.csv$/i;
 export async function readFiles(files, { since = addDays(today(), -84), onProgress = () => {} } = {}) {
-  const acts = [], errors = [];
+  const acts = [], errors = [], wellness = [], csv = [];
   let seen = 0, older = 0;
   const handle = async (name, bytes, depth = 0) => {
     if (/\.zip$/i.test(name)) {
       if (depth > 2) return;
-      for await (const e of unzip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), (nm) => ACTIVITY_FILE.test(nm) || /\.zip$/i.test(nm))) await handle(e.name, e.bytes, depth + 1);
+      for await (const e of unzip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), (nm) => ACTIVITY_FILE.test(nm) || WELLNESS_IN_ZIP.test(nm) || /\.zip$/i.test(nm))) await handle(e.name, e.bytes, depth + 1);
+      return;
+    }
+    if (/\.csv$/i.test(name) && (depth === 0 || WELLNESS_IN_ZIP.test(name))) {
+      const r = parseWellnessCsv(new TextDecoder().decode(bytes));
+      const short = name.split('/').pop();
+      if (r.rows.length) { wellness.push(...r.rows.filter((x) => x.date >= since)); csv.push({ name: short, found: r.found, rows: r.rows.length }); older += r.rows.filter((x) => x.date < since).length; }
+      else if (depth === 0) errors.push(`${short}: no date and sleep or heart-rate columns found`);
       return;
     }
     if (!ACTIVITY_FILE.test(name)) return;
@@ -134,7 +144,10 @@ export async function readFiles(files, { since = addDays(today(), -84), onProgre
   };
   for (const f of files) await handle(f.name, new Uint8Array(await f.arrayBuffer()));
   const unique = [...new Map(acts.map((w) => [w.id, w])).values()]; // the same run exported twice counts once
-  return { workouts: unique, errors, seen, older, duplicates: acts.length - unique.length };
+  // the same night in two files: later files fill in what earlier ones lacked
+  const nights = new Map();
+  for (const w of wellness) nights.set(w.date, { ...w, ...(nights.get(w.date) || {}) });
+  return { workouts: unique, wellness: [...nights.values()].sort((a, b) => a.date.localeCompare(b.date)), csv, errors, seen, older, duplicates: acts.length - unique.length };
 }
 
 // ---------- saving ----------
@@ -169,6 +182,8 @@ export async function saveWellness(rows) {
     for (const [k, v] of Object.entries(r)) if (k !== 'date' && v != null && !own.has(k)) { patch[k] = v; fields.add(k); }
     if (Object.keys(patch).length) { await app.saveMetric(r.date, { ...patch, deviceFields: [...fields] }); n++; }
   }
+  // Watch or ring data for today (sleep, HRV, resting HR) can ease today's plan like a check-in.
+  if (rows.some((r) => r.date === today())) await app.adaptToCheckIn(today()).catch(() => {});
   return n;
 }
 

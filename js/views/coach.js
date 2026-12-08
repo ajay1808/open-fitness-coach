@@ -56,12 +56,24 @@ function spendLine() {
   return html`${icon('dollar', 14)} AI spend: <b>${usd(s.today)}</b> today · <b>${usd(s.month)}</b> this month${s.budget ? html` of ${usd(s.budget)} budget` : ''} · <a href="#/settings?s=ai">details</a>`;
 }
 
+// "About $2–5 a month" for typical use with each company's recommended models.
+function costLine() {
+  try {
+    const v = ['anthropic', 'openai', 'gemini'].map((id) => { const pr = ai.PROVIDERS[id].prefer; return ai.estimateMonthly({ main: pr.main[0], quick: pr.quick[0] }, 'typical'); })
+      .filter((e) => !e.missing.length).map((e) => e.usd);
+    if (!v.length) return '';
+    const lo = Math.max(1, Math.floor(Math.min(...v))), hi = Math.ceil(Math.max(...v));
+    return html`<p class="small" style="margin:0 0 6px"><b>Typical use costs about $${lo}–$${hi} a month</b>, depending on the company and model, and Gemini has a free tier. You see the estimate for each before you choose.</p>`;
+  } catch { return ''; }
+}
+
 export function render() {
   const t = thread();
   if (!ai.hasKey()) return html`
     <div class="row" style="margin:8px 0 10px"><h1 class="grow">Coach</h1></div>
     <div class="card"><h3>Your AI coach team</h3>
       <p style="margin-top:8px">Paste a key from <b>Claude</b>, <b>OpenAI</b> or <b>Gemini</b>. Then just talk: “I’m skiing Jan 15–17”, “had a burrito bowl for lunch”, “my knee hurts”. A lead coach hands each job to a specialist (training planner, nutritionist, logger, recovery, race scout) who changes your plan or log for you. You pay the AI company per use; the app shows every cent.</p>
+      ${costLine()}
       <p class="small muted">Free alternative: sync to a private GitHub repo and talk to Claude Code there; it edits the same data.</p>
       <a class="btn primary" href="#/settings?s=ai">${icon('sparkles', 18)} Add an AI key</a></div>
     <p class="small muted" style="margin-top:12px">Everything else in the app (plans, feedback, weather, shopping) works without AI.</p>

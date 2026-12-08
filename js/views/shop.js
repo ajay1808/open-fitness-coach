@@ -47,7 +47,7 @@ export function render(params) {
 
   return html`
   <div class="row" style="margin:8px 0 6px"><a class="icon-btn" href="#/food" aria-label="Back to Food">${icon('left')}</a><h1 class="grow">Shopping</h1><a class="btn ghost sm" href="#/settings?s=shop">${icon('cart', 16)} Stores</a></div>
-  <div class="row wrap" style="gap:8px">${seg('days', [['3', '3 days'], ['5', '5 days'], ['7', '7 days'], ['14', '2 weeks']], String(days))}</div>
+  ${seg('days', [['3', '3 days'], ['5', '5 days'], ['7', '7 days'], ['14', '2 weeks']], String(days))}
   ${multi ? html`<div class="chips" style="margin-top:8px" role="group" aria-label="Which store">${[['all', 'All stores'], ...stores.map((s) => [s.id, s.label])].map(([id, l]) => html`<a class="chip ${id === at ? 'on' : ''}" href="#/shop?days=${days}${id === 'all' ? '' : `&at=${encodeURIComponent(id)}`}">${l}${id === 'all' ? '' : html` <span class="muted">${lines.filter((x) => x.storeId === id).length}</span>`}</a>`)}</div>` : ''}
   <p class="small muted" style="margin-top:8px">${one ? html`${one.label}: ${storeNote(one, region)}` : html`Each item goes to the first of your stores that carries it. Change where with the store menu on an item.`} Pack sizes for ${REGIONS[region]?.label || 'your region'}.</p>
 

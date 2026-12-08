@@ -5,6 +5,7 @@ import * as app from '../app.js';
 import * as ai from '../ai.js';
 import * as sync from '../sync.js';
 import { DISCLAIMER } from '../data/legal.js';
+import { APP_REPO } from '../config.js';
 import { html, icon, seg, bindSegs, toast, busy, $, usd, confirmSheet, formData, round } from '../ui.js';
 import { devicesCard, guideChange, guideClick } from '../flows/device-guide.js';
 import { backupCard, backupMounted, backupChange, backupClick } from '../flows/backup-ui.js';
@@ -29,8 +30,8 @@ const GROUPS = [
     ['account', 'Account', 'user', () => (account.currentUser() ? `Signed in as ${account.currentUser()}` : 'No sign-in in this browser')],
     ['ai', 'AI coach', 'coach', () => (ai.hasKey() ? `${ai.providerInfo()?.name} · ${usd(ai.spend().month)} this month` : 'Not set up: free option, 2–5 min')],
     ['about', 'You & your goals', 'trophy', (p) => [p.name, GOALS[p.bodyGoal]].filter(Boolean).join(' · ') || 'Body, goal, fitness'],
-    ['training', 'Your week & equipment', 'calendar', () => { const w = app.planMeta()?.week; return w ? `${w.runDays?.length || 0} runs, ${w.strengthDays?.length || 0} strength a week` : 'Days, sports, equipment'; }],
-    ['health', 'Health & medicines', 'heart', (p) => { const g = (p.guardrails || []).filter((x) => x.active !== false).length, m = (p.medications || []).length; return g || m ? `${g} health note${g === 1 ? '' : 's'} · ${m} medicine${m === 1 ? '' : 's'}` : 'Injuries, surgery, medicines'; }],
+    ['training', 'Your week & equipment', 'calendar', (p) => { const w = app.planMeta()?.week; if (!w) return 'Days, sports, equipment'; const sp = (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || []).length, 0); return [w.runDays?.length ? `${w.runDays.length} runs` : '', w.strengthDays?.length ? `${w.strengthDays.length} strength` : '', sp ? `${sp} sport` : ''].filter(Boolean).join(', ') + ' a week'; }],
+    ['health', 'Health & check-in', 'heart', (p) => { const g = (p.guardrails || []).filter((x) => x.active !== false).length, m = (p.medications || []).length; return g || m ? `${g} condition${g === 1 ? '' : 's'} · ${m} medicine${m === 1 ? '' : 's'} · your check-in` : 'Conditions, injuries, medicines, daily check-in'; }],
     ['food', 'Food', 'food', () => 'Diet, cuisines, targets'],
     ['shop', 'Region & stores', 'cart', (p) => `${REGIONS[regionOf(p)]?.label} · ${myStores(p).map((x) => x.label).join(', ')}`],
     ['location', 'Place & weather', 'pin', (p) => p.location?.name || 'Not set'],
@@ -104,7 +105,8 @@ function sectionBody(id, p, theme) {
       <div class="field"><span>Appearance</span>${seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme)}</div>
       <div class="row wrap"><button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
       ${installCard()}<div class="small">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
-      <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p></div></div>`;
+      <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p>
+      <p class="muted">Version <span data-app-version>…</span> · <a href="https://github.com/${APP_REPO}" target="_blank" rel="noopener">Source code</a> · <a href="https://github.com/${APP_REPO}/issues/new/choose" target="_blank" rel="noopener">Report a problem or suggest an idea</a></p></div></div>`;
     default: return '';
   }
 }
@@ -126,10 +128,24 @@ export function render(params) {
   <div style="height:24px"></div>`;
 }
 
+// The release is the offline cache's name (VERSION in sw.js); before that cache exists, read sw.js.
+async function appVersion() {
+  const re = /ofc-(\d{4}-\d{2}-\d{2}-\d{4})/;
+  try {
+    const k = (await globalThis.caches?.keys()) || [];
+    const hit = k.map((x) => x.match(re)).find(Boolean);
+    if (hit) return hit[1];
+    const m = (await (await fetch('sw.js', { cache: 'no-store' })).text()).match(re);
+    return m ? m[1] : 'unknown';
+  } catch { return 'unknown'; }
+}
+
 export function bind(root, params) {
   bindProfileForm(root);
   backupMounted(root);
   privacyMounted(root);
+  const ver = $('[data-app-version]', root);
+  if (ver) appVersion().then((v) => { ver.textContent = v; });
   const prevSeg = root._segChange;
   bindSegs(root, (name, v, b) => { if (name === 'theme') { store.setLocal('theme', v === 'auto' ? null : v); import('../main.js').then((m) => m.applyTheme()); return; } prevSeg?.(name, v, b); });
   const oninputPrev = root.oninput;

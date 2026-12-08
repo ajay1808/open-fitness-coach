@@ -11,6 +11,7 @@ import { trainingPaces } from './paces.js';
 import { applyEvents } from './events.js';
 import { medicationGuardrails } from '../data/medications.js';
 import { shapeWeek } from './week.js';
+import { activityFor } from '../data/activities.js';
 
 const DIST = { '5k': 5, '10k': 10, half: 21.1, marathon: 42.2 };
 export const BUILD_WEEKS = (km) => (km >= 40 ? 18 : km >= 20 ? 12 : km >= 10 ? 8 : 6);
@@ -220,23 +221,38 @@ export function generatePlan(ctx) {
         push({ ...base, id: `plan-${date}-str`, type: 'strength', title: s.title, subtitle: `${s.exercises.length} exercises · ~${phase === 'Taper' || phase === 'Race' ? 25 : 40} min`, warmup: s.warmup, exercises: s.exercises,
           notes: [phase === 'Base' ? 'Leave 2–3 reps in the tank (RIR 2–3)' : 'Leave 1–2 reps in the tank (RIR 1–2)', 'When you hit the top of the rep range on every set, go up one dumbbell size'] });
       }
-      // Sport
-      for (const sp of sports) {
-        if ((sp.days || schedule.sportDays).includes(d) && phase !== 'Race' && !(race && diffDays(date, race.date) >= 0 && diffDays(date, race.date) <= 3)) {
-          const contactOk = !restrictions.avoid.has('contact');
-          const weeksIn = Math.floor(diffDays(sportStart, date) / 7);
-          const ready = weeksIn >= (sp.rampWeeks ?? 4) && phase !== 'Taper';
-          if (ready && canRun) {
-            push({ ...base, id: `plan-${date}-sport`, type: 'sport', title: `${sp.name}: game`, subtitle: contactOk ? 'Warm up with FIFA 11+ first' : 'Game, no slide tackles or contact yet', targets: { durationMin: 60 },
-              exercises: [{ exId: 'fifa-warmup', name: 'FIFA 11+ warm-up', min: 8 }, { exId: 'pickup-game', name: 'Pickup / small-sided game', min: 50 }],
-              notes: [contactOk ? null : 'Guardrail active: no slide tackles or ground contact', 'Counts as a hard session'].filter(Boolean) });
-          } else {
-            const s = buildStrength('football-skills', sctx, phase);
-            push({ ...base, id: `plan-${date}-sport`, type: 'sport', title: `${sp.name}: skills & prevention`, subtitle: 'FIFA 11+ warm-up, ball work, landing control', targets: { durationMin: 40 }, exercises: s.exercises,
-              notes: ['Building back toward games: no hard cutting yet'] });
-          }
+      // Sports: each day of a sport becomes one of its sessions (practice, match, long ride…), the
+      // last of the week being the big one. While ramping up, or while a health guardrail blocks
+      // something the sport needs, game days become skills & injury-prevention sessions.
+      sports.forEach((sp, si) => {
+        const spDays = sp.days || schedule.sportDays;
+        if (!spDays.includes(d) || phase === 'Race' || (race && diffDays(date, race.date) >= 0 && diffDays(date, race.date) <= 3)) return;
+        const act = activityFor(sp.name, sp.activityId);
+        const id = `plan-${date}-sport${si ? si + 1 : ''}`;
+        const blocked = act.tags.filter((t) => restrictions.avoid.has(t));
+        const stopper = blocked.filter((t) => !(act.soft || ['contact']).includes(t));
+        const weeksIn = Math.floor(diffDays(sportStart, date) / 7);
+        const ready = weeksIn >= (sp.rampWeeks ?? act.ramp) && phase !== 'Taper' && !stopper.length && (canRun || !act.tags.includes('running'));
+        const order = [...spDays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+        const list = act.sessions.length ? act.sessions : [{ name: 'Session', min: 60 }];
+        const k = order.indexOf(d);
+        let pick = list.length > 1 && k === order.length - 1 ? list[list.length - 1] : list[Math.min(k, Math.max(0, list.length - 2))];
+        // Endurance-type activities ramp up with their easy session rather than drills.
+        if (!ready && pick.hard && !stopper.length && /^(mobility|strength-)/.test(act.prevent) && list.some((x) => !x.hard)) pick = list.find((x) => !x.hard);
+        if (ready || (!pick.hard && !stopper.length)) {
+          const football = act.id === 'football';
+          push({ ...base, id, type: 'sport', sport: act.id, hard: !!pick.hard, title: `${sp.name}: ${pick.name.charAt(0).toLowerCase()}${pick.name.slice(1)}`,
+            subtitle: blocked.includes('contact') && act.tags.includes('contact') ? `${pick.name}, no ${football ? 'slide tackles or ' : ''}contact yet` : pick.sub || `About ${pick.min} min`,
+            targets: { durationMin: pick.min },
+            exercises: football ? [{ exId: 'fifa-warmup', name: 'FIFA 11+ warm-up', min: 8 }, { exId: 'pickup-game', name: pick.name, min: pick.min - 10 }] : [{ name: `Warm-up: ${act.warmup.join(' · ')}`, min: 10 }, { name: pick.name, min: Math.max(10, pick.min - 10) }],
+            notes: [blocked.includes('contact') ? 'Guardrail active: no contact' : null, pick.hard ? 'Counts as a hard session' : null].filter(Boolean) });
+        } else {
+          const s = buildStrength(SESSION_TEMPLATES[act.prevent] ? act.prevent : 'sport-general', sctx, phase);
+          push({ ...base, id, type: 'sport', sport: act.id, title: `${sp.name}: skills & prevention`, targets: { durationMin: 40 }, exercises: s.exercises,
+            subtitle: stopper.length ? `No ${stopper.map((t) => TAG_LABELS[t] || t).join(', ')} yet (health guardrail)` : 'Warm-up, technique and injury prevention while you build up',
+            notes: [stopper.length ? 'Games come back when your guardrail allows it' : `Building back toward ${list.at(-1).name.toLowerCase()}: no all-out efforts yet`] });
         }
-      }
+      });
       // Mobility (only on days with nothing else)
       if (schedule.mobilityDays.includes(d) && !sessions.some((s) => s.date === date)) {
         const s = buildStrength('mobility', sctx, phase);

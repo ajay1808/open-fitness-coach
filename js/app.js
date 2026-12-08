@@ -1,15 +1,23 @@
 // Domain actions shared by the views and the AI coach's tools.
 import * as store from './store.js';
 import { REGIONS, regionOf, myStores } from './data/stores.js';
-import { today, addDays, diffDays, hhmm, mondayOf } from './lib/dates.js';
+import { today, addDays, diffDays, hhmm, mondayOf, range } from './lib/dates.js';
 import { round } from './lib/html.js';
 import { FOODS, FOOD_BY_ID } from './data/foods.js';
 import { generatePlan, dayTypeFor } from './engine/plan.js';
-import { dailyTargets, currentWeight } from './engine/targets.js';
+import { dailyTargets, currentWeight, formulaExpenditure } from './engine/targets.js';
+import { estimateExpenditure } from './engine/expenditure.js';
+import { findPatterns } from './engine/patterns.js';
 import { currentVdot, trainingPaces } from './engine/paces.js';
 import { planDay } from './engine/mealplan.js';
-import { itemTotals } from './engine/nutrition.js';
-import { TEMPLATE_BY_ID } from './data/guardrails.js';
+import { itemTotals, dayTotals } from './engine/nutrition.js';
+import { TEMPLATE_BY_ID, activeRestrictions } from './data/guardrails.js';
+import { medicationGuardrails } from './data/medications.js';
+import { myCheckIns, CHECKIN_BY_KEY } from './data/checkins.js';
+import { readiness } from './engine/coach.js';
+import { adaptDay, easeNext } from './engine/adapt.js';
+import { recoveryScore, recoveryTrend, sleepStats, hoursBetween } from './engine/recovery.js';
+import { fitnessSeries, acwr } from './engine/load.js';
 import { weekLimits } from './engine/week.js';
 
 export const profile = () => store.get('profile');
@@ -49,7 +57,23 @@ export function weightNow() { return currentWeight(profile(), metrics()); }
 
 export function targetsFor(date) {
   const p = profile();
-  return dailyTargets(p, { dayType: dayTypeFor(planFor(date)), weightKg: weightNow(), date });
+  return dailyTargets(p, { dayType: dayTypeFor(planFor(date)), weightKg: weightNow(), date, expenditure: p?.adaptiveKcal ? expenditureFor(date) : null });
+}
+
+// ---------- adaptive calories ----------
+// What you burn, learned from the 4 weeks of food logs and weigh-ins before this week's Monday, so
+// the number (and an adaptive target) changes once a week, the same on every device.
+const expCache = new Map();
+store.subscribe(() => expCache.clear());
+export function expenditureFor(date = today()) {
+  const end = addDays(mondayOf(date), -1);
+  if (expCache.has(end)) return expCache.get(end);
+  const intakeByDate = {};
+  for (const d of range(addDays(end, -27), end)) { const ms = mealsFor(d); if (ms.length) intakeByDate[d] = dayTotals(ms).kcal; }
+  const f = formulaExpenditure(profile(), { weightKg: weightNow(), date: end });
+  const r = estimateExpenditure({ intakeByDate, metrics: store.between('metric', addDays(end, -27), end), formula: f?.kcal, end });
+  expCache.set(end, r);
+  return r;
 }
 
 export function history() {
@@ -134,6 +158,74 @@ export async function saveMetric(date, patch) {
   return store.put({ ...prev, ...patch });
 }
 
+// ---------- check-in → plan ----------
+export function restrictions(date = today()) {
+  const p = profile() || {};
+  return activeRestrictions([...(p.guardrails || []), ...medicationGuardrails(p.medications || [])], date);
+}
+export const checkInItems = (date = today()) => myCheckIns(profile() || {}, restrictions(date).checkIns);
+export function readinessFor(date = today()) {
+  const m = metricFor(date);
+  return m ? readiness(m, checkInItems(date), store.between('metric', addDays(date, -21), date), { recovery: recoveryFor(date) }) : null;
+}
+
+// ---------- recovery, sleep and training load ----------
+const sleepNeed = (date) => targetsFor(date).sleepH?.[0] || 7.5;
+function recoveryInputs(date, days = 35) {
+  const metrics = Object.fromEntries(store.between('metric', addDays(date, -days), date).map((m) => [m.date, m]));
+  return { date, metrics, workouts: store.between('workout', addDays(date, -days), date), need: sleepNeed(date) };
+}
+export function recoveryFor(date = today()) { return recoveryScore(recoveryInputs(date)); }
+export function recoveryTrendFor(date = today(), days = 7) { return recoveryTrend({ ...recoveryInputs(date, 35 + days), days }); }
+export function sleepStatsFor(date = today(), days = 14) { const x = recoveryInputs(date, days); return sleepStats({ ...x, days }); }
+export function fitnessFor(date = today(), days = 90) { return fitnessSeries(store.between('workout', addDays(date, -(days + 120)), date), { to: date, days }); }
+// ---------- what the app has learned from your weeks ----------
+export function insights(date = today()) {
+  const from = addDays(date, -63);
+  return findPatterns({ plan: store.between('plan', from, addDays(date, -1)), workouts: store.between('workout', from, date), metrics: store.between('metric', from, date), profile: profile() || {}, today: date, need: sleepNeed(date) });
+}
+// Apply a finding's change, give it 4 weeks to show before raising that kind again, and rebuild the plan.
+export async function applyInsight(x) {
+  const p = structuredClone(profile());
+  if (x.patch) Object.assign(p, structuredClone(x.patch));
+  p.insightsSnooze = { ...(p.insightsSnooze || {}), [x.family]: today() };
+  await store.put(p);
+  if (x.patch) await regeneratePlan({ reason: `learned: ${x.title.toLowerCase()}` });
+}
+export async function dismissInsight(x) {
+  const p = structuredClone(profile());
+  p.insightsOff = [...new Set([...(p.insightsOff || []), x.id])].slice(-60);
+  await store.put(p);
+}
+export function loadRatioFor(date = today()) { return acwr(store.between('workout', addDays(date, -28), date), date); }
+
+// After a check-in: put back what an earlier check-in for this day changed, then change today's
+// sessions (and ease tomorrow's hard one on a red day) to match. Same answers, same result.
+// Returns the changes, for the toast. Off when the person turned it off or pressed Undo.
+export async function adaptToCheckIn(date = today()) {
+  const p = profile() || {};
+  const m = metricFor(date);
+  const restore = [date, addDays(date, 1)].flatMap((d) => planFor(d)).filter((s) => s.adapted?.on === date && s.status !== 'done');
+  for (const s of restore) await store.put({ ...s.adapted.original, id: s.id });
+  if (!m || m.adaptOff || p.checkInAdapt === 'off') return [];
+  const r = readinessFor(date);
+  const why = (r?.issues || []).slice(0, 2).join(', ');
+  const changes = [
+    ...adaptDay(planFor(date), r, { guard: restrictions(date).avoid, why }),
+    ...easeNext(planFor(addDays(date, 1)), r, { guard: restrictions(addDays(date, 1)).avoid, why }),
+  ];
+  for (const c of changes) {
+    const { adapted, updatedAt, ...original } = c.before;
+    await store.put({ ...c.after, locked: true, adapted: { on: date, mode: r.mode, why, change: c.change, original } });
+  }
+  return changes;
+}
+// Undo: keep the plan as it was for this day, even if the check-in is edited again.
+export async function undoAdapt(date = today()) {
+  await saveMetric(date, { adaptOff: true });
+  return adaptToCheckIn(date);
+}
+
 // ---------- pantry / store ----------
 export function pantryMap() {
   const out = {};
@@ -185,6 +277,13 @@ export function aiContext() {
       metrics: store.between('metric', addDays(t, -13), t).map(slim),
     },
     shopping: { region: REGIONS[regionOf(p)]?.label, stores: myStores(p).map((s) => s.label) }, // main store first
+    checkInItems: checkInItems(t).map((c) => ({ key: c.key, label: c.label, type: c.type, options: c.options?.map((o) => o.v) })),
+    readinessToday: (() => { const r = readinessFor(t); return r && { level: r.level, text: r.text }; })(),
+    recoveryToday: (() => { const r = recoveryFor(t); return r && { score: r.score, band: r.band.label, advice: r.advice, parts: r.parts.map((p) => `${p.label}: ${p.value} (${p.score}/100, ${p.note})`), sevenDayAvg: recoveryTrendFor(t).avg }; })(),
+    sleepLast14: sleepStatsFor(t, 14),
+    learnedPatterns: insights(t).map((x) => ({ title: x.title, evidence: x.why, change: x.action || null, tip: x.tip || null })),
+    expenditure: (() => { const e = expenditureFor(t); return { kcalPerDay: e.expenditure, learnedFromLogs: e.observed != null, confidence: e.confidence, intakeAvg: e.intakeAvg ?? null, weightTrendKgPerWeek: e.trendKgPerWeek ?? null, adaptiveTargetOn: !!profile()?.adaptiveKcal, stillNeeded: e.need }; })(),
+    trainingLoad: (() => { const f = fitnessFor(t, 1).at(-1); return f && { fitnessCTL: f.ctl, fatigueATL: f.atl, formTSB: f.tsb, acuteChronicRatio: loadRatioFor(t) }; })(),
     planWarnings: planMeta()?.warnings || [],
     week: { ...(planMeta()?.week || {}), limits: weekLimits(p, history(), { hasRace: !!goalRace() }), availableDays: p.schedule?.availableDays || null },
     history: history(),
@@ -222,11 +321,22 @@ export function aiHandlers() {
     save_coach_note: async ({ date, text }) => { await store.put({ kind: 'coachnote', date: date || today(), text, source: 'ai' }); return { ok: true }; },
     // The week an AI planner asks for is checked against the same safe limits (engine/week.js).
     set_week: async (w) => { const meta = await setWeek(w, 'ai'); return { ok: true, kept: meta?.schedule && { runDays: meta.schedule.runDays, longRunDay: meta.schedule.longRunDay, strengthDays: meta.schedule.strengthDays, mobilityDays: meta.schedule.mobilityDays }, notes: meta?.notes, warnings: meta?.warnings }; },
-    log_checkin: async ({ date, weightKg, sleepH, energy, soreness, waterL, note }) => {
-      const patch = Object.fromEntries(Object.entries({ weightKg, sleepH, energy, soreness, waterL }).filter(([, v]) => v));
+    log_checkin: async ({ date, weightKg, sleepH, bedtime, wakeTime, sleepQ, energy, soreness, waterL, note, ill, illType, symptoms }) => {
+      const d = date || today();
+      const clock = (x) => (/^\d{1,2}:\d{2}$/.test(x || '') ? x.padStart(5, '0') : null);
+      const patch = Object.fromEntries(Object.entries({ weightKg, sleepH, bedtime: clock(bedtime), wakeTime: clock(wakeTime), sleepQ, energy, soreness, waterL }).filter(([, v]) => v));
+      if (!patch.sleepH && patch.bedtime && patch.wakeTime) patch.sleepH = hoursBetween(patch.bedtime, patch.wakeTime);
       if (note) patch.note = note;
-      await saveMetric(date || today(), patch);
-      return { ok: true, saved: patch };
+      if (ill != null) { patch.ill = !!ill; if (illType) patch.illType = illType; }
+      for (const { key: k, value } of symptoms || []) {
+        const it = checkInItems(d).find((c) => c.key === k) || CHECKIN_BY_KEY[k];
+        if (!it || value === '' || value == null) continue;
+        patch[k] = ['scale', 'glucose', 'number'].includes(it.type) ? Number(value) : it.type === 'yesno' ? /^(y|yes|true|1)$/i.test(value) : value;
+      }
+      await saveMetric(d, patch);
+      const changes = await adaptToCheckIn(d);
+      const r = readinessFor(d);
+      return { ok: true, saved: patch, readiness: r && { level: r.level, text: r.text }, planChanges: changes.map((c) => c.change) };
     },
     meal_ideas: async ({ date }) => {
       const mp = mealPlanFor(date || today());

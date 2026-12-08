@@ -3,13 +3,17 @@ import * as store from '../store.js';
 import * as app from '../app.js';
 import { today, addDays, fmtDate, relDay, parseDuration, fmtDuration, range } from '../lib/dates.js';
 import { EX_BY_ID } from '../data/exercises.js';
-import { activeRestrictions, TAG_LABELS } from '../data/guardrails.js';
-import { medicationNotes, medicationGuardrails } from '../data/medications.js';
+import { TAG_LABELS } from '../data/guardrails.js';
+import { medicationNotes } from '../data/medications.js';
 import { EVENT_TYPES } from '../engine/events.js';
 import { fmtPace } from '../engine/paces.js';
 import { suggestLoad } from '../engine/progression.js';
 import { html, raw, icon, sheet, toast, seg, bindSegs, segVal, round, U, $, $$, formData, confirmSheet } from '../ui.js';
 import { briefSlot } from './weather.js';
+import { regionOf } from '../data/stores.js';
+import { mgdl, fromMgdl } from '../data/checkins.js';
+import { mainActivity, ACTIVITY_BY_ID } from '../data/activities.js';
+import { hoursBetween } from '../engine/recovery.js';
 
 const TYPE_LABEL = { run: 'Run', race: 'Race day', strength: 'Strength', sport: 'Sport', mobility: 'Mobility', event: 'Life event', rest: 'Recovery', cross: 'Cross-training' };
 const TYPE_ICON = { run: 'activity', race: 'trophy', strength: 'train', sport: 'ball', mobility: 'heart', event: 'calendar', rest: 'heart', cross: 'activity' };
@@ -17,10 +21,7 @@ const TYPE_ICON = { run: 'activity', race: 'trophy', strength: 'train', sport: '
 export const dose = (e) => (e.reps ? `${e.sets || 1} × ${e.reps}` : e.sec ? `${e.sets || 1} × ${e.sec} s` : e.min ? `${e.min} min` : '');
 const paceText = (p) => (p ? `${fmtPace(p[0], U.units())}–${fmtPace(p[1], U.units()).replace(/\/(km|mi)$/, '')}` : null);
 
-export function restrictionsFor(date) {
-  const p = app.profile() || {};
-  return activeRestrictions([...(p.guardrails || []), ...medicationGuardrails(p.medications || [])], date);
-}
+export const restrictionsFor = (date) => app.restrictions(date);
 
 export function sessionCard(s, { compact = false, showDate = false, weather = true } = {}) {
   const t = s.targets || {};
@@ -31,11 +32,11 @@ export function sessionCard(s, { compact = false, showDate = false, weather = tr
     t.rpe ? `RPE ${t.rpe}` : null,
   ].filter(Boolean);
   const status = s.status === 'done' ? html`<span class="pill good">${icon('check', 14)} Done</span>` : s.status === 'skipped' ? html`<span class="pill">Skipped</span>` : s.status === 'moved' ? html`<span class="pill">Moved</span>` : '';
-  const outdoor = ['run', 'race', 'sport'].includes(s.type) && s.status !== 'done';
+  const outdoor = (['run', 'race'].includes(s.type) || (s.type === 'sport' && (s.sport ? ACTIVITY_BY_ID[s.sport]?.outdoor !== false : true))) && s.status !== 'done';
   return html`<article class="bib ${s.type} ${s.status || ''}" data-session="${s.id}">
     <div class="band"></div><div class="holes" aria-hidden="true"><i></i><i></i></div>
     <div class="inner">
-      <div class="row wrap small muted" style="gap:6px;margin-bottom:4px;padding-right:40px">${icon(TYPE_ICON[s.type] || 'activity', 16)}<b>${TYPE_LABEL[s.type] || s.type}</b>${showDate ? html` · ${relDay(s.date)}` : ''}${s.phase ? html` · ${s.phase}` : ''}${s.source === 'coach' || s.source === 'user' ? html` · <span class="pill teal">edited</span>` : ''} ${status}</div>
+      <div class="row wrap small muted" style="gap:6px;margin-bottom:4px;padding-right:40px">${icon(TYPE_ICON[s.type] || 'activity', 16)}<b>${TYPE_LABEL[s.type] || s.type}</b>${s.adapted ? html`<span class="pill warning" title="Changed after your check-in">Adjusted</span>` : ''}${showDate ? html` · ${relDay(s.date)}` : ''}${s.phase ? html` · ${s.phase}` : ''}${s.source === 'coach' || s.source === 'user' ? html` · <span class="pill teal">edited</span>` : ''} ${status}</div>
       <div class="title">${s.title}</div>
       ${s.subtitle ? html`<div class="muted" style="margin-top:2px">${s.subtitle}</div>` : ''}
       ${chips.length ? html`<div class="chips" style="margin-top:10px">${chips.map((c) => html`<span class="pill ember num" style="font-size:14px">${c}</span>`)}</div>` : ''}
@@ -89,8 +90,9 @@ export function sessionSheet(s) {
 const LOG_TYPES = [['run', 'Run'], ['strength', 'Strength'], ['sport', 'Sport'], ['mobility', 'Mobility'], ['walk', 'Walk'], ['cross', 'Other']];
 const RPE_TEXT = ['', 'Very easy', 'Easy', 'Easy', 'Steady', 'Steady', 'Comfortably hard', 'Hard', 'Very hard', 'Near max', 'Max'];
 
-export function logWorkoutSheet({ date = today(), session = null, type = null } = {}) {
-  let kind = type || (session ? (session.type === 'race' ? 'run' : session.type === 'rest' ? 'mobility' : session.type) : 'run');
+export function logWorkoutSheet({ date = today(), session = null, type = null, title = null, sport = null } = {}) {
+  let kind = type || (session ? (session.type === 'race' ? 'run' : session.type === 'rest' ? 'mobility' : session.type) : mainActivity(app.profile() || {}).view === 'run' ? 'run' : 'sport');
+  if (!LOG_TYPES.some((x) => x[0] === kind)) kind = 'cross';
   const prefs = { ...app.prefs(), ...(app.profile()?.equipmentPrefs || {}), units: U.units() };
   const exercises = session?.exercises || [];
   const strengthRows = () => exercises.map((e, i) => {
@@ -138,7 +140,7 @@ export function logWorkoutSheet({ date = today(), session = null, type = null } 
       el.onclick = async (e) => {
         if (!e.target.closest('[data-act=save]')) return;
         const d = formData($('#wf', el));
-        const rec = { date: d.date || date, type: kind, title: session?.title || LOG_TYPES.find((x) => x[0] === kind)[1], planId: session?.id || null, rpe: d.rpe, notes: d.notes };
+        const rec = { date: d.date || date, type: kind, title: session?.title || (kind === 'sport' || !type ? title : null) || LOG_TYPES.find((x) => x[0] === kind)[1], planId: session?.id || null, rpe: d.rpe, notes: d.notes, ...(session?.sport || sport ? { sport: session?.sport || sport } : {}) };
         if (kind === 'run' || kind === 'walk') {
           const distKm = U.dIn(d.dist), timeSec = parseDuration(d.time);
           if (!distKm && !timeSec) { toast('Add a distance or a time'); return; }
@@ -230,33 +232,74 @@ export async function deleteEvent(ev) {
 }
 
 // ---------- daily check-in ----------
+// Everyone: sleep, energy, soreness, illness. Then the person's own items (from their conditions,
+// plus any they added), each drawn by type. Saving can change today's plan (with Undo).
+export const glucoseUnit = (p = app.profile() || {}) => p.glucoseUnit || (regionOf(p) === 'us' ? 'mgdl' : 'mmol');
+
+function itemField(c, m, gu) {
+  const v = m[c.key];
+  const lvl = (opts) => html`<div class="field"><span>${c.label}</span>${seg(c.key, opts, v ?? '')}</div>`;
+  if (c.type === 'choice') return lvl(c.options.map((o) => [o.v, o.v]));
+  if (c.type === 'yesno') return html`<label class="row"><input type="checkbox" name="${c.key}" ${v ? 'checked' : ''}> ${c.label}</label>`;
+  if (c.type === 'bp') { const [sy, di] = String(v || '').split('/'); return html`<div class="field"><span>${c.label}</span><div class="row" style="gap:6px"><input name="${c.key}-s" type="number" inputmode="numeric" min="60" max="260" placeholder="top, e.g. 128" value="${sy || ''}" aria-label="Systolic (top number)"><b>/</b><input name="${c.key}-d" type="number" inputmode="numeric" min="30" max="160" placeholder="bottom, e.g. 82" value="${di || ''}" aria-label="Diastolic (bottom number)"></div></div>`; }
+  if (c.type === 'glucose') return html`<label class="field">${c.label} (${gu === 'mmol' ? 'mmol/L' : 'mg/dL'})<input name="${c.key}" type="number" step="${gu === 'mmol' ? '0.1' : '1'}" inputmode="decimal" value="${fromMgdl(v, gu)}"></label>`;
+  if (c.type === 'number') return html`<label class="field">${c.label}${c.unit ? ` (${c.unit})` : ''}<input name="${c.key}" type="number" step="any" inputmode="decimal" value="${v ?? ''}"></label>`;
+  return html`<label class="field">${c.label} (0–${c.max || 10}): <span id="v-${c.key}">${v ?? 0}</span><input name="${c.key}" type="range" min="0" max="${c.max || 10}" value="${v ?? 0}" data-t="num"></label>`;
+}
+
 export function checkInSheet(date = today()) {
   const m = app.metricFor(date) || {};
-  const r = restrictionsFor(date);
+  const items = app.checkInItems(date);
+  const gu = glucoseUnit();
   const lvl = (name, label, value, opts) => html`<div class="field"><span>${label}</span>${seg(name, opts, value)}</div>`;
+  const ill = m.ill ? (m.illType === 'head' ? 'head' : 'body') : m.ill === false ? 'no' : '';
+  const dev = new Set(m.deviceFields || []);
   sheet({ title: 'Check-in', body: html`<form id="cf" class="stack">
-    <p class="small muted">20 seconds. It tunes today’s session and makes the weekly review honest. Weigh in after the bathroom, before food.</p>
+    <p class="small muted" style="margin:0">20 seconds. Your answers tune today’s session: pain, a wound problem or illness changes the plan, and you can undo it. Weigh in after the bathroom, before food.</p>
     <div class="grid2"><label class="field">Weight (${U.wUnit()})<input name="w" type="number" step="0.1" inputmode="decimal" value="${U.wOut(m.weightKg)}"></label>
     <label class="field">Waist at navel (${U.lenUnit()})<input name="waist" type="number" step="0.1" inputmode="decimal" value="${U.lenOut(m.waistCm)}"></label></div>
-    <label class="field">Sleep (hours)<input name="sleep" type="number" step="0.25" inputmode="decimal" value="${m.sleepH ?? ''}"></label>
+    <div class="field"><span>Last night’s sleep${dev.has('sleepH') ? html` <span class="small muted">· from your watch or ring${m.sleepScore != null ? `, score ${Math.round(m.sleepScore)}` : ''}</span>` : ''}</span>
+      <div class="grid3"><label class="field small">To bed<input name="bed" type="time" value="${m.bedtime || ''}"></label><label class="field small">Up<input name="wake" type="time" value="${m.wakeTime || ''}"></label>
+      <label class="field small">Hours<input name="sleep" type="number" step="0.25" min="0" max="16" inputmode="decimal" value="${m.sleepH ?? ''}" placeholder="7.5"></label></div></div>
+    ${lvl('sleepQ', 'How well did you sleep?', m.sleepQ ?? '', [[1, 'Poor'], [2, 'Restless'], [3, 'Okay'], [4, 'Good'], [5, 'Great']])}
     ${lvl('energy', 'Energy', m.energy ?? '', [[1, '1 drained'], [2, '2'], [3, '3'], [4, '4'], [5, '5 great']])}
     ${lvl('soreness', 'Soreness', m.soreness ?? '', [[1, '1 none'], [2, '2'], [3, '3'], [4, '4'], [5, '5 very']])}
-    ${r.checkIns.map((c) => c.options ? lvl(c.key, c.label, m[c.key] ?? '', c.options.map((o) => [o, o])) : html`<label class="field">${c.label}: <span id="v-${c.key}">${m[c.key] ?? 0}</span><input name="${c.key}" type="range" min="0" max="${c.scale || 10}" value="${m[c.key] ?? 0}" data-t="num"></label>`)}
-    <label class="row"><input type="checkbox" name="ill" ${m.ill ? 'checked' : ''}> Feeling ill</label>
+    ${lvl('ill', 'Feeling ill?', ill, [['no', 'No'], ['head', 'Head cold'], ['body', 'Fever, chest or stomach']])}
+    ${items.length ? html`<div class="stack" style="gap:10px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Your items</b>${items.map((c) => itemField(c, m, gu))}</div>` : ''}
+    <a class="small" href="#/settings?s=health" data-close>${icon('settings', 14)} Change what your check-in asks</a>
   </form>`,
   footer: html`<button class="btn primary block" data-act="save" type="button">${icon('check', 18)} Save check-in</button>`,
   onMount: (el, api) => {
     bindSegs(el);
-    el.oninput = (e) => { const v = $(`#v-${e.target.name}`, el); if (v) v.textContent = e.target.value; };
+    el.oninput = (e) => {
+      const v = $(`#v-${e.target.name}`, el); if (v) v.textContent = e.target.value;
+      if (e.target.name === 'bed' || e.target.name === 'wake') { const h = hoursBetween($('[name=bed]', el).value, $('[name=wake]', el).value); if (h) $('[name=sleep]', el).value = h; }
+    };
     el.onclick = async (e) => {
       if (!e.target.closest('[data-act=save]')) return;
-      const d = formData($('#cf', el));
-      const patch = { weightKg: d.w ? round(U.wIn(d.w), 2) : m.weightKg ?? null, waistCm: d.waist ? round(U.lenIn(d.waist), 1) : m.waistCm ?? null, sleepH: d.sleep === '' ? null : Number(d.sleep), ill: !!d.ill };
-      for (const k of ['energy', 'soreness']) { const v = segVal(el, k); if (v) patch[k] = Number(v); }
-      for (const c of r.checkIns) { if (c.options) { const v = segVal(el, c.key); if (v) patch[c.key] = v; } else if (d[c.key] != null) patch[c.key] = d[c.key]; }
+      const f = $('#cf', el);
+      if (!f.reportValidity()) return;
+      const d = formData(f);
+      const patch = { weightKg: d.w ? round(U.wIn(d.w), 2) : m.weightKg ?? null, waistCm: d.waist ? round(U.lenIn(d.waist), 1) : m.waistCm ?? null, sleepH: d.sleep === '' ? null : Number(d.sleep), bedtime: d.bed || null, wakeTime: d.wake || null, adaptOff: false };
+      if (dev.size && ['sleepH', 'bedtime', 'wakeTime'].some((k) => dev.has(k) && patch[k] !== (m[k] ?? null))) patch.deviceFields = [...dev].filter((k) => !['sleepH', 'bedtime', 'wakeTime'].includes(k) || patch[k] === (m[k] ?? null)); // your edit wins over the next watch sync
+      for (const k of ['energy', 'soreness', 'sleepQ']) { const v = segVal(el, k); if (v) patch[k] = Number(v); }
+      const illV = segVal(el, 'ill');
+      if (illV) { patch.ill = illV !== 'no'; patch.illType = illV === 'no' ? null : illV; }
+      for (const c of items) {
+        if (c.type === 'choice') { const v = segVal(el, c.key); if (v) patch[c.key] = v; }
+        else if (c.type === 'yesno') patch[c.key] = !!d[c.key];
+        else if (c.type === 'glucose') patch[c.key] = d[c.key] === '' ? null : mgdl(d[c.key], gu);
+        else if (c.type === 'bp') patch[c.key] = d[`${c.key}-s`] && d[`${c.key}-d`] ? `${d[`${c.key}-s`]}/${d[`${c.key}-d`]}` : null;
+        else if (c.type === 'number') patch[c.key] = d[c.key] === '' ? null : Number(d[c.key]);
+        else if (d[c.key] != null) patch[c.key] = Number(d[c.key]);
+      }
       await app.saveMetric(date, patch);
+      const changes = await app.adaptToCheckIn(date);
       api.close();
-      toast('Check-in saved');
+      const r = app.readinessFor(date);
+      if (changes.length) {
+        toast(`Plan changed: ${changes[0].change}${changes.length > 1 ? ` (+${changes.length - 1} more)` : ''}`, { action: 'Undo', ms: 8000, onAction: async () => { await app.undoAdapt(date); toast('Plan put back as it was'); } });
+      } else toast(r && r.level !== 'green' ? `Saved. ${r.level === 'amber' ? 'Amber' : 'Red'}: see Today` : 'Check-in saved');
     };
   } });
 }

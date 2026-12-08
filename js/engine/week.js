@@ -83,7 +83,8 @@ export function shapeWeek(p = {}, history = {}, { hasRace = false } = {}) {
   // ----- runs -----
   const wantRuns = auto ? avail.filter((d) => !sportDays.includes(d)) : uniq(s.runDays);
   // The app picks the long-run day in auto mode (a leftover default must not pin it before a game).
-  let longRunDay = auto ? null : (s.longRunDay ?? null);
+  // longRunPref: a day you said (or the app learned) your long run actually happens; used if it's free.
+  let longRunDay = auto ? (s.longRunPref ?? null) : (s.longRunDay ?? null);
   // Games are hard sessions too: each sport day takes the place of a run (at least one run stays, two with a race).
   // (Only when the app picks the days; days chosen in Settings keep the normal limit.)
   const runsWithSport = lim.maxRuns && auto ? Math.max(hasRace ? 2 : 1, lim.maxRuns - sportDays.length) : lim.maxRuns;

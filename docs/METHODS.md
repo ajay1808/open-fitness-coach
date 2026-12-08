@@ -18,7 +18,8 @@ Two sessions a week by default. **Double progression:** stay in a rep range; whe
 
 ## Nutrition (`targets.js`, `nutrition.js`, `mealplan.js`)
 
-- **Energy:** Mifflin–St Jeor resting energy × an activity factor, then a goal adjustment (lose −450 kcal, recomp −250, gain +250) and a day adjustment (long run +350, training day +120, rest day −150, race day +400). Targets are shown as a range.
+- **Energy:** Mifflin–St Jeor resting energy × an activity factor, then a goal adjustment (lose −450 kcal, recomp −250, gain +250) and a day adjustment (long run +350, training day +120, rest day −150, race day +400). Targets are shown as a range. Unless you set your own range, the target never drops below a floor: the larger of resting energy × 1.1 and 1,200 kcal (women), 1,500 (men) or 1,350 (not given), plus 100.
+- **Adaptive calories** (optional, `expenditure.js`): over the 4 weeks ending last Sunday, expenditure ≈ average intake − weight change × 7,700 kcal per kg. Weight change is the least-squares slope of your weigh-ins, so water swings wash out; a day counts only when it looks fully logged. It needs 10 logged days and 6 weigh-ins over at least 10 days. The learned number is blended with the formula, with weight up to 0.85 as more days and weigh-ins come in, and is ignored when it's implausible (below 0.6× or above 1.6× the formula, which usually means unlogged food). 7,700 kcal/kg is a rule of thumb; real weight change slows over months (Hall et al. 2011), which is why the window is recent and rolling.
 - **Protein:** 1.6–2.2 g per kg body weight (Morton et al. 2018 meta-analysis; ISSN position stand), starting at 1.8 when losing fat.
 - **Fiber:** 14 g per 1,000 kcal (Dietary Guidelines for Americans).
 - **Weight trend:** an exponentially weighted moving average (α = 0.1), so one salty dinner doesn't look like fat gain.
@@ -40,6 +41,44 @@ Open-Meteo hourly forecast and air quality for your location.
 
 Out-and-back and loop routes on OpenStreetMap with the FOSSGIS OSRM foot profile, with BRouter as fallback. Climb comes from Open-Meteo elevation, resampled along the route, median-filtered (the surface model includes buildings and bridges) and counted with a 4 m threshold.
 
+## Recovery and sleep (`recovery.js`)
+
+A 0–100 score from whatever is known today, each part scored 0–100 and averaged by weight over the parts present, so a check-in alone works and a wearable makes it sharper:
+
+| Part | Weight | Scoring |
+|---|---|---|
+| Sleep | 0.30 | Against your need (default 7.5 h, or your own): −35 per hour short, a small penalty for very long sleep, −10 when the last 2–3 nights average an hour or more short. Hours from a device, typed in, or from bed and wake times. |
+| Sleep quality | 0.10 | A device's sleep score, or your own 1–5 rating. |
+| HRV | 0.20 | Today against your 28-day mean (needs 7+ days): 70 at your normal, ±1.5 points per % above or below. |
+| Resting HR | 0.15 | Today against your 28-day mean: 75 at your normal, −7 per bpm above. |
+| Training load | 0.10 | Yesterday's session-RPE load, back-to-back hard days, rest days, and an acute:chronic ratio above 1.3. |
+| How you feel | 0.15 | Energy and soreness, 1–5; 3/5 is an ordinary day. |
+
+Illness caps the score (35 for above-the-neck symptoms, 15 otherwise). 70+ is good, 45–69 moderate, under 45 low; under 40 with enough data turns the day's readiness to "easy". HRV and resting heart rate are individual, so only your own baseline is used (Plews et al. 2013); sleep needs follow the National Sleep Foundation ranges (Hirshkowitz et al. 2015). It's a training guide, not a medical measure.
+
+Sleep CSV import (`lib/wellness-csv.js`) finds columns by name (sleep, in bed, score, resting HR, HRV, recovery; start and end times), reads units from the header or the size of the values, detects day-first dates, and files each night under the day you woke up.
+
+## Training load (`load.js`)
+
+- **Session load** = minutes × effort (RPE 1–10), the session-RPE method (Foster et al. 2001). When effort isn't logged, a typical value for the session type stands in, so watch imports still count.
+- **Fitness (CTL)** and **fatigue (ATL)** are 42- and 7-day exponentially weighted averages of daily load; **form (TSB)** is fitness minus fatigue on the morning of the day (the Banister impulse-response idea as used in most training-load tools).
+- **Acute:chronic ratio**: the last 7 days against the 4-week weekly average. Well above 1.3 means the load jumped; it's a flag to look at, not an injury prediction (Gabbett 2016, and the debate that followed).
+
+## The check-in changes today's plan (`adapt.js`, `data/checkins.js`)
+
+Every check-in answer maps to one of: note, skip the exercises that load the sore area, keep it easy, no running or jumping, rest, or stop and get checked. The strongest answer wins. Pain uses the pain-monitoring model common in physiotherapy: up to 3/10 that settles by the next morning is acceptable, more than that scales back the day. Illness follows the "neck check" (symptoms above the neck: easy session if you feel up to it; below the neck or fever: rest). A changed session keeps its original and goes back when you undo or the answer improves. You can turn changes off and keep only the advice.
+
+## Learning from your weeks (`patterns.js`)
+
+Looks at the last 8 weeks of what actually happened, not what was planned:
+
+- **Days that rarely happen:** a weekday with 4+ planned sessions, at most 40% done and 25 points below your other days. Offers to move it to your most reliable free day.
+- **Session types that slip:** e.g. strength done far less often than runs; offers shorter sessions.
+- **Where your long run really happens:** if most long runs land on another day, offers to plan them there.
+- **Short nights before hard days**, **weekend wake-time shifts** of 90+ minutes, **your usual training time**, and **easy runs that feel hard** (half or more logged at RPE 6+).
+
+Each finding shows its evidence. A change is applied only when you tap it, and the plan rebuilds; "Not now" hides that kind of finding for 4 weeks.
+
 ## Readiness and reviews (`coach.js`)
 
 - **Readiness** from your morning check-in: sleep, energy, soreness, pain scores and guardrail checks. With device data, resting heart rate 6+ bpm above your 3-week median or HRV below 80% of it turns the day amber. Red flags (pain that changes how you move, wound redness or drainage, chest pain, fainting) say stop and see a clinician.
@@ -53,5 +92,10 @@ Out-and-back and loop routes on OpenStreetMap with the FOSSGIS OSRM foot profile
 - Morton RW, et al. A systematic review, meta-analysis and meta-regression of the effect of protein supplementation on resistance training-induced gains in muscle mass and strength. *Br J Sports Med*. 2018;52:376-384.
 - Jäger R, et al. ISSN position stand: protein and exercise. *J Int Soc Sports Nutr*. 2017;14:20.
 - Mifflin MD, St Jeor ST, et al. A new predictive equation for resting energy expenditure in healthy individuals. *Am J Clin Nutr*. 1990;51(2):241-247.
+- Foster C, et al. A new approach to monitoring exercise training. *J Strength Cond Res*. 2001;15(1):109-115.
+- Gabbett TJ. The training-injury prevention paradox: should athletes be training smarter and harder? *Br J Sports Med*. 2016;50:273-280.
+- Plews DJ, et al. Training adaptation and heart rate variability in elite endurance athletes. *Sports Med*. 2013;43:773-781.
+- Hirshkowitz M, et al. National Sleep Foundation's sleep time duration recommendations. *Sleep Health*. 2015;1(1):40-43.
+- Hall KD, et al. Quantification of the effect of energy imbalance on bodyweight. *Lancet*. 2011;378:826-837.
 - Bizzini M, Dvorak J. FIFA 11+: an effective programme to prevent football injuries. *Br J Sports Med*. 2015;49:577-579.
 - U.S. Department of Agriculture and U.S. Department of Health and Human Services. *Dietary Guidelines for Americans, 2020–2025*.

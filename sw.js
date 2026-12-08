@@ -1,7 +1,7 @@
 // Offline support: the app shell is precached; same-origin files are served stale-while-revalidate
 // so updates arrive on the next launch. API calls (weather, routing, Claude, GitHub) always go to the
 // network and are never cached here. Bump VERSION when releasing.
-const VERSION = 'ofc-2026-12-08-0134';
+const VERSION = 'ofc-2026-12-08-1703';
 const SHARE = 'ofc-share'; // files shared from other apps wait here until the app opens
 const SHELL = [
   './',
@@ -23,6 +23,9 @@ const SHELL = [
   'js/ai.js',
   'js/app.js',
   'js/config.js',
+  'js/data/activities.js',
+  'js/data/checkins.js',
+  'js/data/conditions.js',
   'js/data/devices.js',
   'js/data/exercises.js',
   'js/data/foods.js',
@@ -32,13 +35,18 @@ const SHELL = [
   'js/data/medications.js',
   'js/data/races.js',
   'js/data/stores.js',
+  'js/engine/adapt.js',
   'js/engine/coach.js',
   'js/engine/events.js',
+  'js/engine/expenditure.js',
+  'js/engine/load.js',
   'js/engine/mealplan.js',
   'js/engine/nutrition.js',
   'js/engine/paces.js',
+  'js/engine/patterns.js',
   'js/engine/plan.js',
   'js/engine/progression.js',
+  'js/engine/recovery.js',
   'js/engine/routing.js',
   'js/engine/shopping.js',
   'js/engine/targets.js',
@@ -53,6 +61,7 @@ const SHELL = [
   'js/flows/food.js',
   'js/flows/garmin.js',
   'js/flows/import-ui.js',
+  'js/flows/insights.js',
   'js/flows/install.js',
   'js/flows/privacy-ui.js',
   'js/flows/train.js',
@@ -64,12 +73,14 @@ const SHELL = [
   'js/lib/html.js',
   'js/lib/records.js',
   'js/lib/unzip.js',
+  'js/lib/wellness-csv.js',
   'js/main.js',
   'js/privacy.js',
   'js/store.js',
   'js/sync.js',
   'js/ui.js',
   'js/vendor/anthropic.mjs',
+  'js/views/activity.js',
   'js/views/coach.js',
   'js/views/food.js',
   'js/views/gate.js',

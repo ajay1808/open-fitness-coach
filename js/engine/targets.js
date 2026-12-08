@@ -19,25 +19,40 @@ export function currentWeight(profile, metrics = []) {
   return withW[0]?.weightKg || profile?.weightKg || null;
 }
 
-export function dailyTargets(profile, { dayType = 'training', weightKg = null, date = null } = {}) {
+// Daily energy use from the formula: Mifflin–St Jeor BMR × an activity factor from training days.
+export function formulaExpenditure(profile, { weightKg = null, date = null } = {}) {
   const p = profile || {};
   const w = weightKg || p.weightKg;
   const age = p.birthYear ? (date ? Number(date.slice(0, 4)) : new Date().getFullYear()) - p.birthYear : null;
+  const b = bmr({ sex: p.sex, weightKg: w, heightCm: p.heightCm, age });
+  if (!b) return null;
+  const s = p.schedule || {};
+  const perWeek = p.sessionsPerWeek || (s.runDays || s.strengthDays ? (s.runDays?.length || 0) + (s.strengthDays?.length || 0) + (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || s.sportDays || []).length, 0) : 4);
+  const activity = 1.35 + Math.min(0.3, perWeek * 0.04);
+  return { bmr: b, activity, kcal: b * activity };
+}
+
+// expenditure: estimateExpenditure() result (engine/expenditure.js). With adaptive calories on, the
+// learned number replaces the formula once it's fair or better. Your own range always wins.
+export function dailyTargets(profile, { dayType = 'training', weightKg = null, date = null, expenditure = null } = {}) {
+  const p = profile || {};
+  const w = weightKg || p.weightKg;
   const o = p.targets || {};
   let kcal = null;
-  const b = bmr({ sex: p.sex, weightKg: w, heightCm: p.heightCm, age });
-  if (b) {
-    const s = p.schedule || {};
-    const perWeek = p.sessionsPerWeek || (s.runDays || s.strengthDays ? (s.runDays?.length || 0) + (s.strengthDays?.length || 0) + (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || s.sportDays || []).length, 0) : 4);
-    const activity = 1.35 + Math.min(0.3, perWeek * 0.04);
-    kcal = b * activity + (GOAL_ADJ[p.bodyGoal] ?? 0);
-  }
-  if (o.kcal) kcal = (o.kcal[0] + o.kcal[1]) / 2;
+  const f = formulaExpenditure(p, { weightKg: w, date });
+  const learned = p.adaptiveKcal && ['fair', 'good'].includes(expenditure?.confidence) ? expenditure.expenditure : null;
+  // adaptive on but not enough data yet: the range you had before stays until the learned number is ready
+  const own = o.kcal || (p.adaptiveKcal && !learned ? p.targetsKcalBefore : null);
+  if (learned || f) kcal = (learned || f.kcal) + (GOAL_ADJ[p.bodyGoal] ?? 0);
+  if (own) kcal = (own[0] + own[1]) / 2;
   if (!kcal) kcal = 2200;
   const adj = DAY_ADJ[dayType] ?? 0;
   kcal += adj;
+  // never plan below a safe floor, even on rest days: BMR × 1.1, and 1,200 / 1,500 kcal (women / men).
+  // (A range you set yourself is yours.)
+  if (!own) kcal = Math.max(kcal, 100 + Math.max(f ? f.bmr * 1.1 : 0, p.sex === 'female' ? 1200 : p.sex === 'male' ? 1500 : 1350));
   // Your own range keeps its width and shifts with the day's training load; otherwise ±100 kcal.
-  const kcalRange = o.kcal ? [round(o.kcal[0] + adj, -1), round(o.kcal[1] + adj, -1)] : [round(kcal - 100, -1), round(kcal + 100, -1)];
+  const kcalRange = own ? [round(own[0] + adj, -1), round(own[1] + adj, -1)] : [round(kcal - 100, -1), round(kcal + 100, -1)];
 
   let protein;
   if (o.protein) protein = o.protein;

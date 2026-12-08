@@ -6,6 +6,8 @@ import * as ai from '../ai.js';
 import { today, hhmm } from '../lib/dates.js';
 import { DIET_PATTERNS } from '../data/foods.js';
 import { itemTotals } from '../engine/nutrition.js';
+import { ingredients } from '../engine/mealplan.js';
+import { MEAL_BY_ID } from '../data/meals.js';
 import { askConsent } from '../privacy.js';
 import { html, raw, icon, sheet, toast, busy, seg, bindSegs, segVal, round, loadScript, $, $$, usd, confirmSheet } from '../ui.js';
 
@@ -305,7 +307,7 @@ async function startScanner(video, onCode) {
 }
 
 // ---------- quick-log bar (shared by Today and Food) ----------
-export const quickBar = (placeholder = 'What did you eat? e.g. oatmeal with berries, coffee') => html`
+export const quickBar = (placeholder = 'What did you eat?') => html`
   <form class="quick" data-quick>
     <input name="q" placeholder="${placeholder}" autocomplete="off" enterkeyhint="send" aria-label="Log food">
     ${'webkitSpeechRecognition' in window || 'SpeechRecognition' in window ? html`<button class="icon-btn" type="button" data-act="mic" aria-label="Dictate">${icon('mic', 20)}</button>` : ''}
@@ -350,9 +352,24 @@ export function handleMealClick(e) {
   return true;
 }
 
+// A planned or suggested meal. Tap it to see each ingredient and how much of it, scaled to the
+// portion the plan picked. x: { templateId | id, title, slot?, scale?, macros, prep?, missing? }.
+export function mealIdea(x, { lib = app.library(), pantry = app.pantryStatusMap() } = {}) {
+  const id = x.templateId || x.id;
+  const parts = ingredients(MEAL_BY_ID[id], x.scale || 1, lib);
+  const mc = x.macros || {};
+  const facts = [x.slot, `${round(mc.kcal)} kcal`, `${round(mc.protein)} g P`, `${round(mc.fiber, 1)} g fib`, mc.probiotic ? 'probiotic' : '', x.prep ? `${x.prep} min` : ''].filter(Boolean).join(' · ');
+  const stock = { have: ['have', 'In stock'], low: ['low', 'Running low'], out: ['out', 'Out'] };
+  return html`<details class="idea">
+    <summary class="li"><span class="chev" aria-hidden="true">${icon('right', 16)}</span><div class="grow"><div class="t">${x.title}</div><div class="s">${facts}</div>${x.missing?.length ? html`<div class="s" style="color:var(--warn)">Out of: ${x.missing.join(', ')}</div>` : ''}</div>
+      <button class="btn sm" data-act="log-tpl" data-tpl="${id}" data-slot="${x.slot || x.slots?.[0] || 'snack'}" data-scale="${x.scale || 1}" type="button">Log</button></summary>
+    ${parts.length ? html`<ul class="ingr" aria-label="Ingredients for ${x.title}">${parts.map((i) => { const st = stock[pantry[i.id]]; return html`<li><span class="q num">${i.amount}</span><span class="grow">${i.name}${i.mine ? html` <span class="small muted">(yours)</span>` : ''}${st ? html` <span class="dot-${st[0]}" title="${st[1]}" aria-label="${st[1]}"></span>` : ''}</span><span class="small muted num">${i.kcal} kcal · ${round(i.protein)} g P</span></li>`; })}</ul>
+      <p class="small muted" style="margin:0 0 10px 28px">${x.scale && x.scale !== 1 ? `Amounts are for the ${x.scale}× portion. ` : ''}Weigh once with a kitchen scale and you’ll eyeball it after.</p>` : ''}
+  </details>`;
+}
+
 // Log a planned meal template.
 export async function logTemplate(date, meal, lib = app.library()) {
-  const { MEAL_BY_ID } = await import('../data/meals.js');
   const tpl = MEAL_BY_ID[meal.templateId];
   if (!tpl) return;
   const items = tpl.items.map(([id, q]) => { const f = lib[id]; return f ? { ...perServing(f), servings: q * (meal.scale || 1) } : null; }).filter(Boolean);

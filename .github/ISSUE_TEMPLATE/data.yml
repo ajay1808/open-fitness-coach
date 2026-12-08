@@ -1,0 +1,43 @@
+name: Add or fix data
+description: A store, food, health condition, sport, race or device guide.
+labels: [data]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Data is the easiest way to help, and it's what makes the app work for people everywhere. You can also edit the file directly and open a pull request: see "Where things live" in CONTRIBUTING.md.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind
+      options:
+        - Grocery store or region (js/data/stores.js)
+        - Food (js/data/foods.js)
+        - Health condition (js/data/conditions.js)
+        - Daily check-in item (js/data/checkins.js)
+        - Sport or activity (js/data/activities.js)
+        - Race (js/data/races.js)
+        - Watch, ring or app guide (js/data/devices.js)
+        - Exercise (js/data/exercises.js)
+        - Medicine caution (js/data/medications.js)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        Store: chain name, country or region, and typical pack sizes if you know them.
+        Food: name, serving, kcal, protein, carbs, fat, fiber (per serving), and allergens.
+        Condition: name, other names people search for, what to avoid or take care with, and warning signs.
+        Sport: name, typical sessions (practice, match…), warm-up, common injuries.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: A public link (USDA FoodData Central, a label, the store's site, a health body like NHS, CDC or ACSM, the race's official page).
+    validations:
+      required: true

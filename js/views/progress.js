@@ -7,6 +7,9 @@ import { today, addDays, mondayOf, range, fmtDate, diffDays, fmtDuration } from 
 import { weightTrend, trendPerWeek, weeklyReview, runKm, loadRatio } from '../engine/coach.js';
 import { dayTotals } from '../engine/nutrition.js';
 import { predictTime } from '../engine/paces.js';
+import { hoursBetween } from '../engine/recovery.js';
+import { formWord } from '../engine/load.js';
+import { insightCard, insightClick, expenditureCard, expenditureChange } from '../flows/insights.js';
 import { EX_BY_ID } from '../data/exercises.js';
 import { html, icon, msgList, round, U, lineChart, barChart, legend, seg, bindSegs, busy, usd, $ } from '../ui.js';
 
@@ -19,7 +22,7 @@ function data(days) {
   const metrics = app.metrics();
   const workouts = app.workouts();
   const trend = weightTrend(metrics);
-  return { t, from, metrics, workouts, trend, inRange: (x) => x.date >= from && x.date <= t };
+  return { t, from, days, metrics, workouts, trend, inRange: (x) => x.date >= from && x.date <= t };
 }
 
 function plannedKm(s, easyPace) {
@@ -63,16 +66,23 @@ export function render(params) {
     ${narrative ? html`<div class="msg info" style="margin-top:10px;white-space:pre-wrap">${icon('sparkles', 18)}<div>${narrative.text}</div></div>` : ai.hasKey() ? html`<button class="btn sm" data-act="narrative" type="button" style="margin-top:10px">${icon('sparkles', 16)} Coach’s take on this week</button>` : ''}
   </div>
 
+  ${learnedSection()}
+
   <div class="section"><h2>Weight</h2></div>
   <div class="card">${D.metrics.some((m) => m.weightKg) ? html`<div class="fig" id="ch-weight"></div>${legend([['var(--s1)', 'Trend (smoothed)'], ['color-mix(in srgb, var(--s1) 45%, transparent)', 'Daily weigh-ins']])}
     <p class="small muted" style="margin-top:6px">Daily weight swings 1–2 kg with water and salt. Only the smoothed trend matters.</p>` : html`<div class="row"><div class="grow small muted">No weigh-ins yet. Weigh in 3+ mornings a week (after the bathroom, before food) in the morning check-in: the smoothed trend shows up here.</div><a class="btn sm" href="#/today">Check in</a></div>`}</div>
   ${waist.length ? html`<div class="card" style="margin-top:10px"><b>Waist at navel</b><div class="fig sm" id="ch-waist" style="margin-top:6px"></div></div>` : ''}
 
+  ${sleepSection(D)}
+
   <div class="section"><h2>Running</h2></div>
   <div class="card"><b>Weekly distance</b><div class="fig" id="ch-km" style="margin-top:6px"></div>${legend([['var(--s2)', 'Run'], ['var(--faint)', 'Planned', true]])}</div>
   <div class="card" style="margin-top:10px"><b>Longest run each week</b><div class="fig sm" id="ch-long" style="margin-top:6px"></div>${legend([['var(--s2)', 'Actual'], ['var(--faint)', 'Plan', true]])}</div>
 
+  ${loadSection(D)}
+
   <div class="section"><h2>Nutrition</h2></div>
+  ${expenditureCard()}<div style="height:10px"></div>
   <div class="card"><b>Protein (g)</b><div class="fig sm" id="ch-protein" style="margin-top:6px"></div><p class="small muted">Shaded band = your target range.</p></div>
   <div class="card" style="margin-top:10px"><b>Fiber (g)</b><div class="fig sm" id="ch-fiber" style="margin-top:6px"></div></div>
   <div class="card" style="margin-top:10px"><b>Calories</b><div class="fig sm" id="ch-kcal" style="margin-top:6px"></div></div>
@@ -82,6 +92,55 @@ export function render(params) {
 
   <div class="section"><h2>Consistency</h2><span class="small muted">last 12 weeks</span></div>
   <div class="card"><div class="heat" id="heat"></div>${legend([['var(--surface)', 'Nothing'], ['color-mix(in srgb, var(--ember) 25%, var(--surface))', 'Food or training'], ['color-mix(in srgb, var(--ember) 55%, var(--surface))', 'Both'], ['var(--ember)', 'Both, targets hit']])}</div>`;
+}
+
+// What the app has learned from your weeks, with one-tap changes.
+function learnedSection() {
+  const list = app.insights();
+  return html`<div class="section"><h2>What the app has learned</h2></div>
+  ${list.length ? html`<div class="stack" style="gap:10px">${list.map((x) => insightCard(x))}</div>`
+    : html`<div class="card small muted">After a few weeks of training and check-ins, patterns show up here: days that rarely happen, sessions that slip, the day your long run really happens, sleep before hard days. Each comes with a change you can apply in one tap.</div>`}`;
+}
+
+// Fitness (42-day load), fatigue (7-day load) and form (fitness minus fatigue), from minutes × effort.
+function loadSection(D) {
+  const series = app.fitnessFor(D.t, Math.min(Number(D.days) || 84, 365));
+  const last = series.at(-1);
+  if (!series.some((x) => x.load > 0)) return '';
+  const firstDay = series.find((x) => x.load > 0)?.date;
+  const young = firstDay && diffDays(firstDay, D.t) < 42 && series[0].ctl < 5;
+  const fw = young ? { label: 'Building a base: fitness numbers settle after about 6 weeks of training', tone: 'info' } : formWord(last.tsb, last.ctl);
+  const ratio = app.loadRatioFor(D.t);
+  return html`<div class="section"><h2>Training load</h2><span class="small muted">all training, minutes × effort</span></div>
+  <div class="grid3">
+    <div class="card stat"><span class="l">Fitness</span><span class="v num">${Math.round(last.ctl)}</span><span class="small muted">6-week load</span></div>
+    <div class="card stat"><span class="l">Fatigue</span><span class="v num">${Math.round(last.atl)}</span><span class="small muted">last week</span></div>
+    <div class="card stat"><span class="l">Form</span><span class="v num">${last.tsb > 0 ? '+' : ''}${Math.round(last.tsb)}</span><span class="small muted">${ratio != null ? `week ${ratio}× usual` : 'fitness − fatigue'}</span></div>
+  </div>
+  <p class="small" style="margin:8px 2px 0">${fw.label}.${ratio != null && ratio > 1.5 ? ' This week’s load is well above your usual: that jump is when injuries tend to happen, so keep the next few days easy.' : ''}</p>
+  <div class="card" style="margin-top:10px"><b>Fitness and fatigue</b><div class="fig sm" id="ch-fit" style="margin-top:6px"></div>${legend([['var(--s1)', 'Fitness (42-day)'], ['var(--s2)', 'Fatigue (7-day)']])}</div>
+  <div class="card" style="margin-top:10px"><b>Form</b><div class="fig sm" id="ch-form" style="margin-top:6px"></div><p class="small muted">Above zero: fresh. A little below: productive training. Far below for long: time for an easier week. Effort comes from what you log (1–10); without it, a typical value for the session.</p></div>`;
+}
+
+// Sleep and recovery: hours against your need, how steady bed and wake times are, and the daily
+// recovery score (Today explains each day's).
+const hm = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+function sleepSection(D) {
+  const st = app.sleepStatsFor(D.t, 14);
+  const need = app.targetsFor(D.t).sleepH || [7.5, 9];
+  const rec = app.recoveryTrendFor(D.t, 7);
+  if (!st && rec.avg == null) return html`<div class="section"><h2>Sleep & recovery</h2></div>
+    <div class="card small muted">Add last night’s sleep in your morning check-in (bed and wake times work too), or connect a watch or ring in <a href="#/settings?s=devices">Settings → Devices</a>. You’ll see your sleep against the ${need[0]} h you need and a daily recovery score.</div>`;
+  const steady = st?.bedSpread != null ? (st.bedSpread <= 30 ? 'steady' : st.bedSpread <= 60 ? 'fairly steady' : 'irregular') : null;
+  return html`<div class="section"><h2>Sleep & recovery</h2><span class="small muted">last 2 weeks</span></div>
+  <div class="grid3">
+    <div class="card stat"><span class="l">Average sleep</span><span class="v">${st ? `${st.avgH} h` : '–'}</span><span class="small muted">${st ? `need ${need[0]} h · ${st.nights} nights` : ''}</span></div>
+    <div class="card stat"><span class="l">Sleep debt</span><span class="v">${st ? `${st.debtH} h` : '–'}</span><span class="small muted">${st ? `${st.short} short night${st.short === 1 ? '' : 's'}` : ''}</span></div>
+    <div class="card stat"><span class="l">Recovery</span><span class="v">${rec.avg ?? '–'}</span><span class="small muted">7-day average</span></div>
+  </div>
+  ${steady ? html`<p class="small" style="margin:8px 2px 0">Bedtime ${st.avgBed} on average, ${steady} (varies by about ${hm(st.bedSpread)}).${st.bedSpread > 45 ? ' A steadier bedtime, even on weekends, is one of the simplest ways to sleep better.' : ''}</p>` : ''}
+  <div class="card" style="margin-top:10px"><b>Sleep (hours)</b><div class="fig sm" id="ch-sleep" style="margin-top:6px"></div><p class="small muted">Shaded band = the ${need[0]}–${need[1]} h you aim for.</p></div>
+  <div class="card" style="margin-top:10px"><b>Recovery score</b><div class="fig sm" id="ch-rec" style="margin-top:6px"></div><p class="small muted">70+ good, 45–69 moderate, under 45 low. From sleep, HRV and resting heart rate (with a watch), training load and how you feel.</p></div>`;
 }
 
 export function bind(root, params) {
@@ -121,6 +180,21 @@ export function bind(root, params) {
   const longPlan = plan.filter((s) => s.subtype === 'long' && s.date >= D.from && s.date <= addDays(D.t, 42)).map((s) => ({ x: s.date, y: U.dOut(s.targets.distKm) }));
   lineChart($('#ch-long', root), { label: 'Long run progression', yFmt: (v) => `${round(v, 1)} ${U.dUnit()}`, series: [{ name: 'Plan', color: 'var(--faint)', dashed: true, points: longPlan }, { name: 'Actual', color: 'var(--s2)', dots: true, points: longPts }] });
 
+  // Training load
+  const fit = app.fitnessFor(D.t, Math.min(days, 365));
+  const fitEl = $('#ch-fit', root);
+  if (fitEl) lineChart(fitEl, { label: 'Fitness and fatigue', yFmt: (v) => `${Math.round(v)}`, series: [{ name: 'Fitness', color: 'var(--s1)', points: fit.map((x) => ({ x: x.date, y: x.ctl })) }, { name: 'Fatigue', color: 'var(--s2)', points: fit.map((x) => ({ x: x.date, y: x.atl })) }] });
+  const formEl = $('#ch-form', root);
+  if (formEl) lineChart(formEl, { label: 'Form (fitness minus fatigue)', yFmt: (v) => `${Math.round(v)}`, series: [{ name: 'Form', color: 'var(--s3)', points: fit.map((x) => ({ x: x.date, y: x.tsb })) }] });
+
+  // Sleep and recovery
+  const need = app.targetsFor(D.t).sleepH || [7.5, 9];
+  const sleepPts = D.metrics.filter((m) => D.inRange(m) && (m.sleepH || hoursBetween(m.bedtime, m.wakeTime))).map((m) => ({ x: m.date, y: Number(m.sleepH) || hoursBetween(m.bedtime, m.wakeTime) }));
+  const slEl = $('#ch-sleep', root);
+  if (slEl) lineChart(slEl, { label: 'Sleep per night', yFmt: (v) => `${round(v, 1)} h`, band: { lo: need[0], hi: need[1] }, series: [{ name: 'Sleep', color: 'var(--s4)', dots: 'small', points: sleepPts }] });
+  const recEl = $('#ch-rec', root);
+  if (recEl) lineChart(recEl, { label: 'Recovery score per day', yFmt: (v) => `${Math.round(v)}`, yPad: 0.02, band: { lo: 70, hi: 100 }, series: [{ name: 'Recovery', color: 'var(--s1)', dots: 'small', points: app.recoveryTrendFor(D.t, Math.min(Number(params.r || 84), 182)).series.filter((x) => x.score != null).map((x) => ({ x: x.date, y: x.score })) }] });
+
   // Nutrition per day (logged days only)
   const ds = range(D.from < addDays(D.t, -180) ? addDays(D.t, -180) : D.from, D.t).filter((d) => app.mealsFor(d).length);
   const rows = ds.map((d) => ({ d, tot: dayTotals(app.mealsFor(d)), t: app.targetsFor(d) }));
@@ -149,7 +223,9 @@ export function bind(root, params) {
     return `<i class="${lvl ? `l${lvl}` : ''}" title="${fmtDate(d)}: ${ms.length ? 'food logged' : 'no food log'}, ${ws.length ? 'trained' : 'no training'}${hit ? ', targets hit' : ''}"></i>`;
   }).join('');
 
+  root.onchange = (e) => { expenditureChange(e); };
   root.onclick = async (e) => {
+    if (await insightClick(e)) return;
     const b = e.target.closest('[data-act=narrative]'); if (!b) return;
     await busy(b, async () => {
       const rev = weeklyReview({ end: addDays(D.t, -1), meals: store.between('meal', addDays(D.t, -14), D.t), workouts: D.workouts, metrics: D.metrics, plan: store.between('plan', addDays(D.t, -14), D.t), targetsFor: app.targetsFor, race: app.goalRace(), vdotNow: app.history().vdot, since: app.profile()?.startDate });

@@ -1,0 +1,119 @@
+// Main activities. The one a person picks names the fourth tab (Run, Badminton, Ride, Fitness…),
+// decides what that screen shows, and shapes the sport sessions in the plan. Running keeps its own
+// screen (weather + routes); everything else uses the activity screen (views/activity.js).
+//
+// view:     'run' = the running screen; 'activity' = the general one
+// outdoor:  weather matters (the screen shows the forecast for the next session)
+// sessions: what each of its days becomes, in order through the week; the last one is the "big"
+//           session (match, long ride…). hard: counts as a hard day for the planner.
+// prevent:  the warm-up / injury-prevention session template (exercises.js) used while ramping up
+// warmup:   the 8-10 minute warm-up before each session
+// tags:     movement tags (guardrails.js) the activity involves. If a health condition blocks one,
+//           games turn into skills sessions until it's cleared.
+// Contributions welcome: add a sport, with a public source for its warm-up or prevention advice.
+
+const A = (id, label, group, o = {}) => ({ id, label, group, tab: o.tab || label, icon: o.icon || 'ball', view: o.view || 'activity', aliases: o.aliases || [], outdoor: !!o.outdoor,
+  sessions: o.sessions || [{ name: 'Practice', min: 60 }, { name: 'Match', min: 75, hard: true }], prevent: o.prevent || 'sport-general', warmup: o.warmup || GENERAL_WARMUP,
+  tags: o.tags || ['running', 'sprint'], soft: o.soft || ['contact'], ramp: o.ramp ?? 2, events: o.events || 'Tournaments and matches', note: o.note || '' });
+
+const GENERAL_WARMUP = ['Easy jog or skips, 3 min', 'Leg swings and hip circles', 'World’s greatest stretch, 3 per side', '3 short build-up efforts'];
+const RACKET_WARMUP = ['Easy jog or skipping, 3 min', 'Arm circles and band external rotation, 2 × 10', 'Lunges with reach, 5 per side', 'Split-steps and shadow footwork, 2 min', 'Easy rally, building up'];
+const COURT_WARMUP = ['Easy jog and side shuffles, 3 min', 'Leg swings and hip circles', 'Pogo hops and single-leg landings, 2 × 5', '3 build-up sprints with stops'];
+const FIELD_WARMUP = ['FIFA 11+ running part, 8 min', 'Planks and single-leg balance', '3 build-up sprints with cuts'];
+
+export const ACTIVITIES = [
+  // Running & endurance
+  A('run', 'Running', 'Running & endurance', { tab: 'Run', icon: 'run', view: 'run', outdoor: true, aliases: ['jogging', 'marathon', '5k', 'half marathon', 'trail running'], tags: ['running'], events: 'Races' }),
+  A('walk', 'Walking', 'Running & endurance', { tab: 'Walk', icon: 'activity', outdoor: true, aliases: ['brisk walking', 'steps', 'rucking'], tags: [], prevent: 'mobility',
+    sessions: [{ name: 'Brisk walk', min: 40, sub: 'Brisk enough that talking takes a little effort' }, { name: 'Long walk', min: 75, sub: 'Hills or a longer route at an easy pace' }], warmup: ['Start easy for 5 minutes', 'Ankle circles and calf stretch'], events: 'Walking events', ramp: 0 }),
+  A('hike', 'Hiking', 'Running & endurance', { tab: 'Hike', icon: 'route', outdoor: true, aliases: ['trekking', 'backpacking', 'mountains'], tags: ['impact'], prevent: 'strength-lower',
+    sessions: [{ name: 'Brisk walk or stairs', min: 45, sub: 'Hills, stairs or incline treadmill' }, { name: 'Hike', min: 150, hard: true, sub: 'Steady pace you could keep all day' }], warmup: ['Start easy for 10 minutes', 'Calf and hip-flexor stretch'], events: 'Trips and challenges', ramp: 0 }),
+  A('cycle', 'Cycling', 'Running & endurance', { tab: 'Ride', icon: 'activity', outdoor: true, aliases: ['bike', 'biking', 'road cycling', 'spin', 'peloton', 'mtb', 'mountain bike'], tags: ['seated', 'cleft-friction'], prevent: 'strength-lower',
+    sessions: [{ name: 'Steady ride', min: 60, sub: 'Easy, conversational effort' }, { name: 'Intervals', min: 60, hard: true, sub: 'After a warm-up: 5 × 3 min hard, 3 min easy' }, { name: 'Long ride', min: 120, hard: true, sub: 'Easy pace; eat and drink every 30–45 min' }],
+    warmup: ['10 minutes easy spinning', 'Hip-flexor and glute stretch after'], events: 'Rides and events', ramp: 0 }),
+  A('swim', 'Swimming', 'Running & endurance', { tab: 'Swim', icon: 'drop', aliases: ['pool', 'laps', 'open water'], tags: ['overhead'], prevent: 'swim-dryland',
+    sessions: [{ name: 'Technique swim', min: 40, sub: 'Drills, then easy laps' }, { name: 'Endurance swim', min: 50, hard: true, sub: 'Longer repeats with short rests' }],
+    warmup: ['Band pull-aparts and external rotation, 2 × 10', 'Arm swings', '200 m easy, mixed strokes'], events: 'Meets and open-water events', ramp: 0 }),
+  A('row', 'Rowing', 'Running & endurance', { tab: 'Row', icon: 'activity', aliases: ['erg', 'crew', 'kayak', 'paddling'], tags: ['seated', 'cleft-friction'], prevent: 'strength-full',
+    sessions: [{ name: 'Steady row', min: 40, sub: 'Long, easy strokes' }, { name: 'Intervals', min: 45, hard: true, sub: '6 × 500 m hard, 2 min easy' }], warmup: ['5 minutes easy rowing', 'Hip hinge drill'], events: 'Regattas', ramp: 0 }),
+  A('triathlon', 'Triathlon', 'Running & endurance', { tab: 'Tri', icon: 'activity', outdoor: true, aliases: ['duathlon', 'ironman'], tags: ['running', 'seated'], prevent: 'swim-dryland',
+    sessions: [{ name: 'Swim', min: 45 }, { name: 'Bike', min: 75 }, { name: 'Brick (bike, then run)', min: 90, hard: true }], events: 'Races' }),
+
+  // Racket sports
+  A('badminton', 'Badminton', 'Racket sports', { icon: 'zap', aliases: ['shuttle', 'shuttlecock'], tags: ['sprint', 'impact', 'overhead', 'single-leg-balance'], prevent: 'racket-prevention', warmup: RACKET_WARMUP,
+    sessions: [{ name: 'Footwork and stroke practice', min: 60, sub: 'Shadow footwork, drills, then rallies' }, { name: 'Match play', min: 90, hard: true, sub: 'Games with rest between' }] }),
+  A('tennis', 'Tennis', 'Racket sports', { icon: 'zap', aliases: ['lawn tennis'], outdoor: true, tags: ['sprint', 'overhead', 'single-leg-balance'], prevent: 'racket-prevention', warmup: RACKET_WARMUP,
+    sessions: [{ name: 'Drills and serve practice', min: 60 }, { name: 'Match play', min: 90, hard: true }] }),
+  A('pickleball', 'Pickleball', 'Racket sports', { icon: 'zap', aliases: ['paddle'], outdoor: true, tags: ['sprint', 'single-leg-balance'], prevent: 'racket-prevention', warmup: RACKET_WARMUP,
+    sessions: [{ name: 'Drills and dinking', min: 60 }, { name: 'Open play', min: 90, hard: true }], ramp: 1 }),
+  A('squash', 'Squash or padel', 'Racket sports', { tab: 'Squash', icon: 'zap', aliases: ['padel', 'racquetball'], tags: ['sprint', 'impact', 'single-leg-balance'], prevent: 'racket-prevention', warmup: RACKET_WARMUP,
+    sessions: [{ name: 'Drills and solo practice', min: 45 }, { name: 'Match play', min: 60, hard: true }] }),
+  A('table-tennis', 'Table tennis', 'Racket sports', { tab: 'Table tennis', icon: 'zap', aliases: ['ping pong'], tags: ['single-leg-balance'], prevent: 'racket-prevention', warmup: ['Arm circles', 'Side shuffles, 2 min', 'Easy rally'],
+    sessions: [{ name: 'Drill practice', min: 60 }, { name: 'Match play', min: 90 }], ramp: 0 }),
+
+  // Team sports
+  A('football', 'Football (soccer)', 'Team sports', { tab: 'Football', icon: 'ball', outdoor: true, aliases: ['soccer', 'futsal', '5-a-side', 'five a side'], tags: ['running', 'sprint', 'contact', 'impact'], prevent: 'football-skills', warmup: FIELD_WARMUP, ramp: 4,
+    sessions: [{ name: 'Skills and fitness', min: 60, sub: 'FIFA 11+, ball work, small-sided games' }, { name: 'Game', min: 75, hard: true, sub: 'Warm up with FIFA 11+ first' }] }),
+  A('basketball', 'Basketball', 'Team sports', { icon: 'ball', aliases: ['hoops', 'pickup basketball'], tags: ['running', 'sprint', 'impact', 'contact', 'single-leg-balance'], prevent: 'court-prevention', warmup: COURT_WARMUP, ramp: 3,
+    sessions: [{ name: 'Shooting and skills', min: 60 }, { name: 'Pickup games', min: 90, hard: true }] }),
+  A('volleyball', 'Volleyball', 'Team sports', { icon: 'ball', aliases: ['beach volleyball'], tags: ['impact', 'overhead', 'sprint'], prevent: 'court-prevention', warmup: COURT_WARMUP, ramp: 2,
+    sessions: [{ name: 'Passing and serving practice', min: 60 }, { name: 'Games', min: 90, hard: true }] }),
+  A('cricket', 'Cricket', 'Team sports', { icon: 'ball', outdoor: true, aliases: ['nets', 'bowling', 'batting'], tags: ['sprint', 'overhead'], prevent: 'sport-general', warmup: ['Easy jog, 3 min', 'Arm circles and band rotation', 'Lunges and side shuffles', 'Throws building up'],
+    sessions: [{ name: 'Nets and fielding', min: 90 }, { name: 'Match', min: 180, hard: true }] }),
+  A('hockey', 'Hockey', 'Team sports', { icon: 'ball', outdoor: true, aliases: ['field hockey', 'ice hockey'], tags: ['running', 'sprint', 'contact'], prevent: 'football-skills', warmup: FIELD_WARMUP, ramp: 3 }),
+  A('rugby', 'Rugby or American football', 'Team sports', { tab: 'Rugby', icon: 'ball', outdoor: true, aliases: ['american football', 'flag football', 'touch rugby'], tags: ['running', 'sprint', 'contact', 'impact'], prevent: 'football-skills', warmup: FIELD_WARMUP, ramp: 4, soft: [] }),
+  A('ultimate', 'Ultimate frisbee', 'Team sports', { tab: 'Ultimate', icon: 'ball', outdoor: true, aliases: ['frisbee', 'disc'], tags: ['running', 'sprint', 'impact'], prevent: 'court-prevention', warmup: COURT_WARMUP }),
+  A('baseball', 'Baseball or softball', 'Team sports', { tab: 'Baseball', icon: 'ball', outdoor: true, aliases: ['softball'], tags: ['sprint', 'overhead'], prevent: 'sport-general' }),
+
+  // Gym, studio and more
+  A('fitness', 'General fitness', 'Gym, studio and more', { tab: 'Fitness', icon: 'heart', aliases: ['gym', 'health', 'weight loss', 'stay fit', 'generic', 'none'], tags: [], prevent: 'mobility', sessions: [], events: 'Challenges and events', ramp: 0,
+    note: 'Strength, cardio and mobility, without a sport. Add a sport any time.' }),
+  A('cardio', 'Cardio (any kind)', 'Gym, studio and more', { tab: 'Cardio', icon: 'heart', aliases: ['aerobic', 'conditioning', 'elliptical', 'treadmill', 'stairs'], tags: [], prevent: 'mobility', ramp: 1, warmup: ['5 minutes easy'],
+    sessions: [{ name: 'Steady cardio', min: 35, sub: 'Brisk walk, bike, elliptical or swim, at a pace you could talk at' }, { name: 'Intervals', min: 30, hard: true, sub: 'After a warm-up: 6 × 1 min hard, 2 min easy' }] }),
+  A('strength', 'Strength training', 'Gym, studio and more', { tab: 'Lift', icon: 'train', aliases: ['weightlifting', 'bodybuilding', 'powerlifting', 'lifting'], tags: [], prevent: 'mobility', sessions: [], events: 'Meets', ramp: 0 }),
+  A('yoga', 'Yoga or Pilates', 'Gym, studio and more', { tab: 'Yoga', icon: 'leaf', aliases: ['pilates', 'stretching', 'barre'], tags: ['wrist-load'], prevent: 'mobility', warmup: ['Easy breathing and cat-cow', 'Gentle sun salutations'],
+    sessions: [{ name: 'Class or flow', min: 60 }], events: 'Workshops', ramp: 0 }),
+  A('climb', 'Climbing', 'Gym, studio and more', { tab: 'Climb', icon: 'route', aliases: ['bouldering', 'rock climbing'], tags: ['overhead', 'wrist-load'], prevent: 'swim-dryland', warmup: ['Arm circles and band rotation', 'Easy traverse, 5 min', 'Easy problems building up'],
+    sessions: [{ name: 'Technique session', min: 75 }, { name: 'Projecting', min: 90, hard: true }] }),
+  A('martial', 'Martial arts or boxing', 'Gym, studio and more', { tab: 'Training', icon: 'zap', aliases: ['boxing', 'mma', 'karate', 'judo', 'bjj', 'taekwondo', 'kickboxing', 'muay thai'], tags: ['contact', 'impact', 'sprint'], soft: [], prevent: 'sport-general',
+    sessions: [{ name: 'Technique class', min: 60 }, { name: 'Sparring or conditioning', min: 60, hard: true }] }),
+  A('dance', 'Dance', 'Gym, studio and more', { icon: 'activity', aliases: ['zumba', 'salsa', 'ballet', 'hip hop'], tags: ['impact', 'single-leg-balance'], prevent: 'court-prevention', warmup: ['Easy movement to music, 5 min', 'Ankle and hip circles'],
+    sessions: [{ name: 'Class', min: 60 }], events: 'Performances', ramp: 0 }),
+  A('ski', 'Skiing or snowboarding', 'Gym, studio and more', { tab: 'Ski', icon: 'activity', outdoor: true, aliases: ['snowboard', 'ski'], tags: ['impact', 'single-leg-balance'], prevent: 'strength-lower',
+    sessions: [{ name: 'Ski-fit circuit', min: 40, sub: 'Squats, lunges, side hops and balance' }], events: 'Ski trips', ramp: 0 }),
+  A('golf', 'Golf', 'Gym, studio and more', { icon: 'flag', outdoor: true, tags: [], prevent: 'mobility', warmup: ['Thoracic rotations', 'Hip circles', 'Easy swings building up'],
+    sessions: [{ name: 'Range and short game', min: 60 }, { name: 'Round', min: 240 }], events: 'Tournaments', ramp: 0 }),
+];
+export const ACTIVITY_BY_ID = Object.fromEntries(ACTIVITIES.map((a) => [a.id, a]));
+export const ACTIVITY_GROUPS = [...new Set(ACTIVITIES.map((a) => a.group))];
+
+const fold = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’'()/,.-]/g, ' ').replace(/\s+/g, ' ').trim();
+export function searchActivities(q) {
+  const t = fold(q);
+  if (!t) return ACTIVITIES;
+  return ACTIVITIES.filter((a) => fold(`${a.label} ${a.aliases.join(' ')} ${a.group}`).includes(t));
+}
+
+// A sport the person typed that isn't listed: same shape, general sessions.
+export const customActivity = (name) => A('custom', String(name || 'My sport').slice(0, 30), 'Your own', { tab: String(name || 'Sport').slice(0, 12) });
+
+// The person's main activity. Older profiles: running if they run, else their first sport, else
+// general fitness.
+export function mainActivity(p = {}) {
+  if (p.main?.id === 'custom') return customActivity(p.main.name);
+  if (p.main?.id && ACTIVITY_BY_ID[p.main.id]) return ACTIVITY_BY_ID[p.main.id];
+  const focus = p.focus?.length ? p.focus : ['run', 'strength'];
+  if (focus.includes('run')) return ACTIVITY_BY_ID.run;
+  const sp = (p.sports || []).find((s) => s.active !== false);
+  if (sp) return activityFor(sp.name);
+  return ACTIVITY_BY_ID.fitness;
+}
+
+// A sport entry ({ name, activityId }) → its activity, matching older free-text names too.
+export function activityFor(name = '', id = null) {
+  if (id && ACTIVITY_BY_ID[id]) return ACTIVITY_BY_ID[id];
+  const t = fold(name);
+  return ACTIVITIES.find((a) => a.id !== 'fitness' && (fold(a.label) === t || fold(a.tab) === t || a.aliases.some((x) => fold(x) === t)))
+    || ACTIVITIES.find((a) => a.id !== 'fitness' && t && fold(`${a.label} ${a.aliases.join(' ')}`).split(' ').includes(t.split(' ')[0]))
+    || customActivity(name);
+}

@@ -6,7 +6,8 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { mergeLists, shardFile, parseShard, shardOf } from '../js/lib/records.js';
 import { generatePlan } from '../js/engine/plan.js';
-import { planDay, gapFillers } from '../js/engine/mealplan.js';
+import { planDay, gapFillers, portionText, ingredients } from '../js/engine/mealplan.js';
+import { MEALS } from '../js/data/meals.js';
 import { buildList } from '../js/engine/shopping.js';
 import { STORES, storeItems, storesIn, myStores, regionOf, keepStoresFor, guessRegion, packFor } from '../js/data/stores.js';
 import { FOODS } from '../js/data/foods.js';
@@ -85,6 +86,16 @@ await test('meal plan respects a vegan pattern and lands near targets', () => {
   const r = planDay({ targets: t, diet: { pattern: 'vegan' } });
   ok(r?.meals.length >= 3, 'no plan');
   ok(r.totals.kcal > t.kcal[0] - 400 && r.totals.kcal < t.kcal[1] + 400, `kcal off: ${r.totals.kcal}`);
+});
+await test('meal ingredients scale to the portion, in kitchen units', () => {
+  eq(portionText('¾ cup (170 g)', 1.5), '1¼ cups (255 g)');
+  eq(portionText('2 cups (60 g)', 0.5), '1 cup (30 g)');
+  eq(portionText('1 egg', 2), '2 eggs');
+  eq(portionText('¼ cup', 0.5), '2 tbsp');
+  eq(portionText('1 can (113 g drained)', 1), '1 can (113 g drained)');
+  eq(portionText('100 g', 1.5), '150 g');
+  const bad = MEALS.flatMap((m) => [0.75, 1, 2].flatMap((sc) => ingredients(m, sc))).filter((i) => !i.amount || /NaN|undefined|^0\b/.test(i.amount));
+  ok(!bad.length, `odd amounts: ${bad.slice(0, 3).map((i) => `${i.name}: ${i.amount}`)}`);
 });
 await test('gap fillers prefer what is in stock', () => {
   const f = gapFillers({ remaining: { protein: 40, fiber: 15, kcal: 900, probiotic: 1 }, diet: { pattern: 'lacto-ovo' }, pantry: { lentils: 'out', chickpeas: 'out', 'greek-yogurt-nf': 'have', egg: 'have' }, limit: 3 });
@@ -337,6 +348,104 @@ console.log('daily feedback');
   });
 }
 
+console.log('recovery, sleep and training load');
+{
+  const { recoveryScore, hoursBetween, sleepStats } = await import('../js/engine/recovery.js');
+  const { fitnessSeries, acwr, sessionLoad } = await import('../js/engine/load.js');
+  const { parseWellnessCsv } = await import('../js/lib/wellness-csv.js');
+  const D = '2026-12-08';
+  const metrics = {}, workouts = [];
+  for (let i = 30; i >= 1; i--) { const d = addDays(D, -i); metrics[d] = { date: d, sleepH: 7.6, hrv: 60 + (i % 5), restingHr: 52 + (i % 3) }; if (i % 2) workouts.push({ date: d, type: 'run', durationMin: 40, rpe: 4 }); }
+  const score = (m, extra = []) => recoveryScore({ date: D, metrics: { ...metrics, [D]: { date: D, ...m } }, workouts: [...workouts, ...extra], need: 7.5 });
+  await test('recovery score: a good night beats a short one, illness caps it, nothing logged is no score', () => {
+    const good = score({ sleepH: 8, hrv: 64, restingHr: 52, energy: 4, soreness: 2 }), bad = score({ sleepH: 5.5, hrv: 48, restingHr: 59, energy: 2, soreness: 4 });
+    ok(good.score >= 75 && good.band.key === 'good', `good night ${good.score}`);
+    ok(bad.score < 45 && bad.band.key === 'low' && bad.limiter, `short night ${bad.score}`);
+    ok(score({ sleepH: 8, energy: 4, ill: true, illType: 'body' }).score <= 15, 'illness caps the score');
+    eq(score({}), null, 'no data');
+    eq(score({ bedtime: '23:30', wakeTime: '07:00' }).parts.find((x) => x.key === 'sleep').value, '7 h 30 min', 'bed and wake times count as sleep');
+    eq([hoursBetween('23:30', '07:00'), hoursBetween('', '07:00')], [7.5, null]);
+  });
+  await test('recovery: HRV and resting HR count only against your own baseline', () => {
+    const fresh = recoveryScore({ date: D, metrics: { [D]: { date: D, sleepH: 8, hrv: 30 } }, workouts: [], need: 7.5 });
+    ok(!fresh.parts.some((x) => x.key === 'hrv') && fresh.learning.includes('HRV'), 'no baseline yet: HRV is learning, not scored');
+  });
+  await test('a low recovery score eases the day even when no single sign does', () => {
+    const m = { date: D, sleepH: 6.5, energy: 3, soreness: 3 };
+    const r = readiness(m, [], [], { recovery: { score: 35, confidence: 'fair', limiter: { label: 'Sleep' } } });
+    eq(r.mode, 'easy');
+    eq(readiness(m, [], [], { recovery: { score: 35, confidence: 'low' } }).mode, 'normal', 'one weak signal alone is not enough');
+  });
+  await test('training load: steady training settles to form near zero; a big jump shows as fatigue', () => {
+    const steady = Array.from({ length: 200 }, (_, i) => ({ date: addDays(D, -i), type: 'run', durationMin: 50, rpe: 5 }));
+    const f = fitnessSeries(steady, { to: D, days: 3 }).at(-1);
+    ok(Math.abs(f.ctl - 250) < 5 && Math.abs(f.tsb) < 5, `steady: ${JSON.stringify(f)}`);
+    const jump = [...steady.filter((w) => w.date < addDays(D, -6)), ...Array.from({ length: 7 }, (_, i) => ({ date: addDays(D, -i), type: 'run', durationMin: 100, rpe: 6 }))];
+    ok(acwr(jump, D) > 1.5, `acwr ${acwr(jump, D)}`);
+    ok(fitnessSeries(jump, { to: D, days: 1 }).at(-1).tsb < -100, 'heavy week shows as negative form');
+    eq(sessionLoad({ type: 'strength', durationMin: 45 }), 270, 'typical effort when none was logged');
+  });
+  await test('sleep CSVs from different apps: columns, units and dates found by themselves', () => {
+    const oura = parseWellnessCsv('date,Sleep Score,Total Sleep Duration,Average Resting Heart Rate,Average HRV\n2026-12-01,82,26100,51,64\n');
+    eq(oura.rows, [{ date: '2026-12-01', sleepH: 7.3, sleepScore: 82, restingHr: 51, hrv: 64 }]);
+    const whoop = parseWellnessCsv('Cycle start time,Sleep onset,Wake onset,Sleep performance %,Asleep duration (min),In bed duration (min),Resting heart rate (bpm),Heart rate variability (ms)\n2026-12-01 23:10:00,2026-12-01 23:20:00,2026-12-02 07:05:00,88,431,465,50,70\n');
+    eq(whoop.rows[0], { date: '2026-12-02', sleepH: 7.2, sleepScore: 88, restingHr: 50, hrv: 70, bedtime: '23:20', wakeTime: '07:05' });
+    const garmin = parseWellnessCsv('Sleep Score 7 Days,Score,Resting Heart Rate,Duration,Bedtime,Wake Time\nDec 7 2026,74,49,7h 12min,10:45 PM,6:03 AM\n');
+    eq(garmin.rows[0], { date: '2026-12-07', sleepH: 7.2, sleepScore: 74, restingHr: 49, bedtime: '22:45', wakeTime: '06:03' });
+    const eu = parseWellnessCsv('Datum;Sleep (h)\n13/11/2026;7,5\n03/12/2026;6\n');
+    eq(eu.rows.map((r) => r.date), ['2026-11-13', '2026-12-03'], 'day-first dates');
+    eq(parseWellnessCsv('name,city\nA,B\n').rows, [], 'not a sleep file');
+    const st = sleepStats({ date: D, metrics: { [D]: { date: D, sleepH: 6, bedtime: '23:00' }, [addDays(D, -1)]: { date: addDays(D, -1), sleepH: 8 } }, need: 7.5 });
+    eq([st.nights, st.avgH, st.short, st.debtH], [2, 7, 1, 1.5]);
+  });
+}
+
+console.log('learning from your weeks (patterns, adaptive calories)');
+{
+  const { findPatterns, moveDayPatch } = await import('../js/engine/patterns.js');
+  const { estimateExpenditure } = await import('../js/engine/expenditure.js');
+  const { dow } = await import('../js/lib/dates.js');
+  const T = '2026-12-08';
+  const plan = [], workouts = [], metrics = [];
+  for (let i = 56; i >= 1; i--) {
+    const d = addDays(T, -i), w = dow(d);
+    if (w === 1) plan.push({ date: d, type: 'strength', title: 'Full body', status: 'planned' });
+    if (w === 3) { plan.push({ date: d, type: 'strength', title: 'Upper', status: 'done' }); workouts.push({ date: d, type: 'strength', durationMin: 40 }); }
+    if (w === 2 || w === 4) { plan.push({ date: d, type: 'run', subtype: 'easy', title: 'Easy run', status: 'done' }); workouts.push({ date: d, type: 'run', durationMin: 35, rpe: 3 }); }
+    if (w === 6) plan.push({ date: d, type: 'run', subtype: 'long', title: 'Long run', status: 'planned' });
+    if (w === 0) workouts.push({ date: d, type: 'run', durationMin: 75, run: { distKm: 11 } });
+    metrics.push({ date: d, weightKg: 80 - (56 - i) * 0.035 + (i % 3) * 0.3 });
+  }
+  const prof = { schedule: { mode: 'auto', availableDays: [0, 1, 2, 3, 4, 6] }, sessionMin: 45 };
+  await test('patterns: a weekday that never happens gets a move; the real long-run day is learned', () => {
+    const f = findPatterns({ plan, workouts, metrics, profile: prof, today: T });
+    const mon = f.find((x) => x.family === 'day-1'), long = f.find((x) => x.family === 'long-0');
+    ok(mon?.patch && !mon.patch.schedule.availableDays.includes(1), `monday: ${JSON.stringify(mon)}`);
+    ok(long?.patch?.schedule.longRunPref === 0, 'long run on Sunday');
+    ok(!f.some((x) => x.family === 'day-6'), 'Saturday is covered by the long-run finding');
+    eq(findPatterns({ plan, workouts, metrics, profile: { ...prof, insightsSnooze: { 'day-1': T } }, today: T }).some((x) => x.family === 'day-1'), false, 'acted on: quiet for 4 weeks');
+    eq(findPatterns({ plan: plan.slice(-3), workouts, metrics, profile: prof, today: T }), [], 'too little history: quiet');
+    eq(moveDayPatch({ schedule: { mode: 'custom', runDays: [1, 3], strengthDays: [2], longRunDay: 1 } }, 1, 5).schedule, { mode: 'custom', runDays: [3, 5], strengthDays: [2], longRunDay: 5 });
+  });
+  await test('the long-run preference is honoured when the app picks the days', () => {
+    const { sessions } = generatePlan({ profile: profile({ schedule: { mode: 'auto', availableDays: [0, 2, 4, 6], longRunPref: 0 } }), races: [], history: { longestRecentKm: 5 }, from: T, horizonWeeks: 3 });
+    const longs = sessions.filter((s) => s.subtype === 'long');
+    ok(longs.length && longs.every((s) => dow(s.date) === 0), `long runs on ${[...new Set(longs.map((s) => dow(s.date)))]}`);
+  });
+  await test('adaptive calories: learned from intake and the weight slope, formula until there is data', () => {
+    const intake = {}; for (let i = 1; i <= 28; i++) intake[addDays(T, -i)] = 2300;
+    const ws = Array.from({ length: 12 }, (_, i) => ({ date: addDays(T, -1 - i * 2), weightKg: 80 + i * 2 * 0.05 })); // losing 0.35 kg a week
+    const e = estimateExpenditure({ intakeByDate: intake, metrics: ws, formula: 2500, end: addDays(T, -1) });
+    ok(Math.abs(e.observed - 2690) < 30 && e.confidence === 'good', `observed ${e.observed} (${e.confidence})`);
+    const none = estimateExpenditure({ intakeByDate: {}, metrics: [], formula: 2500, end: T });
+    eq([none.expenditure, none.confidence], [2500, 'none']);
+    const t = dailyTargets({ ...profile(), adaptiveKcal: true, targets: {} }, { dayType: 'rest', expenditure: e });
+    ok(t.kcal[0] > 2100 && t.kcal[1] < 2400, `adaptive target ${t.kcal}`);
+    const floor = dailyTargets({ sex: 'female', weightKg: 50, heightCm: 155, birthYear: 1990, bodyGoal: 'lose', adaptiveKcal: true }, { dayType: 'rest', date: T, expenditure: { expenditure: 1300, confidence: 'good' } });
+    ok(floor.kcal[0] >= 1100, `safe floor ${floor.kcal}`);
+  });
+}
+
 console.log('week shape (engine/week.js)');
 {
   const { shapeWeek } = await import('../js/engine/week.js');
@@ -418,7 +527,7 @@ console.log('AI providers and coach team (mocked APIs)');
     globalThis.fetch = async (url, opt = {}) => {
       const u = String(url);
       ok(opt.headers.authorization === 'Bearer sk-test-0123456789abcdefghij', 'bearer key');
-      if (u.endsWith('/v1/models')) return reply({ data: [{ id: 'gpt-9-astra', created: 2 }, { id: 'gpt-9-mini', created: 2 }, { id: 'gpt-8', created: 1 }, { id: 'text-embedding-9', created: 3 }, { id: 'gpt-9-astra-2026-11-01', created: 2 }] });
+      if (u.endsWith('/v1/models')) return reply({ data: [{ id: 'gpt-9-astra', created: 2 }, { id: 'gpt-9-sol', created: 2 }, { id: 'gpt-9-mini', created: 2 }, { id: 'gpt-8', created: 1 }, { id: 'text-embedding-9', created: 3 }, { id: 'gpt-9-sol-2026-11-01', created: 2 }] });
       const b = JSON.parse(opt.body); bodies.push(b);
       ok(b.store === false, 'nothing stored at OpenAI');
       const outputs = b.input.filter((x) => x.type === 'function_call_output');
@@ -440,8 +549,8 @@ console.log('AI providers and coach team (mocked APIs)');
     };
     try {
       const r = await ai.connectKey('sk-test-0123456789abcdefghij');
-      eq([r.provider, r.models.main, r.models.quick], ['openai', 'gpt-9-astra', 'gpt-9-mini'], 'defaults from the model list');
-      ai.setPrice('gpt-9-astra', { in: 2, out: 10 });
+      eq([r.provider, r.models.main, r.models.quick], ['openai', 'gpt-9-sol', 'gpt-9-mini'], 'defaults from the model list');
+      ai.setPrice('gpt-9-sol', { in: 2, out: 10 });
       const steps = [];
       const out = await ai.coachChat({ history: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello' }], userText: 'Had a bean burrito bowl for lunch', ctx: app.aiContext(), handlers: app.aiHandlers(), onStep: (s) => steps.push(s) });
       ok(/Logged your lunch/.test(out.text), 'final reply');

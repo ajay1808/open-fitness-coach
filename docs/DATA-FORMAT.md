@@ -31,14 +31,14 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 
 | kind | where | what | main fields |
 |---|---|---|---|
-| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports`, `region` (`us`, `ca`, `uk`, `ie`, `eu`, `in`, `au`, `nz`, `sg`, `ae`, `other`), `stores` (store ids, main store first), `customStores` (`[{id, label, kind}]`), `storeFor` (`{foodId: storeId}`, where you chose to buy an item) |
+| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports`, `region` (`us`, `ca`, `uk`, `ie`, `eu`, `in`, `au`, `nz`, `sg`, `ae`, `other`), `stores` (store ids, main store first), `customStores` (`[{id, label, kind}]`), `storeFor` (`{foodId: storeId}`, where you chose to buy an item), `main` (main activity, see below), `checkIns`, `checkInsOff`, `checkInAdapt`, `glucoseUnit` (see below), `adaptiveKcal`, `insightsOff`, `insightsSnooze` |
 | `prefs` | core | app settings that sync | `aiBudgetUsd`, weather limits, `privacy` (which outside services you allowed: `weather`, `maps`, `food`, `voice`, and `decidedAt`) |
 | `race` | log | a race you're doing or considering | `name`, `date`, `distanceKm`, `priority` (A/B/C), `status`, `goalTimeSec`, `url`, `entry`, `notes` |
-| `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user) |
+| `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user), `sport` (activity id, for sport sessions), `hard` (counts as a hard day), `adapted` (see below) |
 | `planmeta` | core | how the current plan was made | `generatedAt`, `from`, `reason`, `warnings`, `notes` (what the week shaper changed and why), `week` (`runDays`, `longRunDay`, `strengthDays`, `mobilityDays` as used), `phases` (week, phase, long-run km) |
 | `workout` | log | what you actually did | `type`, `title`, `durationMin`, `rpe`, `run` (`distKm`, `timeSec`), `sets`, `hr` (`avg`, `max`), `ascentM`, `kcal`, `routeId`, `track` (simplified GPS line), `device`, `source` (manual, file, intervals.icu, claude-code), `planId`, `notes` |
 | `meal` | log | something you ate | `time`, `slot` (breakfast, lunch, dinner, snack), `text`, `items` (`name`, `servings`, `kcal`, `protein`, `carbs`, `fat`, `fiber`, `foodId`), `totals`, `source` |
-| `metric` | log | a day's body and recovery numbers | `weightKg`, `sleepH`, `sleepScore`, `restingHr`, `hrv`, `steps`, `energy` (1–5), `soreness`, `waterL`, guardrail check-ins (e.g. `knee` pain 0–10), `note`, `deviceFields` (which fields came from a device) |
+| `metric` | log | a day's body and recovery numbers (the date is the day you woke up) | `weightKg`, `sleepH`, `bedtime` and `wakeTime` (`HH:MM`), `sleepQ` (sleep quality 1–5), `sleepScore`, `restingHr`, `hrv`, `deviceRecovery` (a device's own recovery or readiness score), `steps`, `energy` (1–5), `soreness`, `ill` and `illType` (`head` for above-the-neck symptoms, `body`), `waterL`, check-in answers keyed by item (e.g. `knee` pain 0–10, `wound`, `bp`, `glucose` in mg/dL), `adaptOff` (keep the original plan today), `note`, `deviceFields` (which fields came from a device; a field you change by hand leaves this list) |
 | `event` | log | life event the plan works around | `title`, `type` (travel, ski, hike, party, illness, injury, busy, other), `start`, `end`, `status` |
 | `mealplan` | log | the meals planned for a day | `meals` (template + portions per slot), `totals`, `targets` |
 | `food` | core | your own foods (from labels or barcodes) | `foodId`, `name`, `brand`, `serving`, nutrients per serving, `contains`, `barcode` |
@@ -57,6 +57,25 @@ Not synced, kept only on the device: AI keys (`aiKeys`, one per company), the Gi
 - `mode: "custom"` with `runDays`, `longRunDay`, `strengthDays`, `mobilityDays`: days per session type. They are kept, but trimmed to the same limits (the plan's `notes` say what changed). Profiles without a `mode` are custom.
 - `by`: who set the days, `"auto"`, `"user"` or `"ai"`. An AI-drafted week is stored as custom days with `by: "ai"` and gets no exemptions.
 - `runHour`: usual run time, for weather briefings.
+
+### `main` and `sports`
+
+- `main`: `{ id }` with an activity id from `js/data/activities.js` (`run`, `badminton`, `cycle`, `fitness`…), or `{ id: "custom", name }` for your own. It names the fourth tab and decides what that screen shows. Missing: `run`.
+- `sports`: `[{ name, activityId, days }]`, sports you play on set days. Older entries without `activityId` are matched by name.
+
+### Health and the check-in
+
+- `guardrails`: `[{ templateId, start, active }]`, ids from `js/data/guardrails.js` or `js/data/conditions.js`. Your own (typed in, or described by the AI coach) carry `custom: true` and the template fields themselves: `label`, `phases`, `always`, `care`, `food`, `redFlags`, `checkIns`.
+- `checkIns`: extra check-in items. A string is a built-in item key (`js/data/checkins.js`); an object is your own: `{ key, label, type: "scale" | "yesno" | "number", badFrom, mode, unit }`, where `mode` is what a bad answer does (`note`, `local`, `easy`, `no-impact`, `rest`, `stop`).
+- `checkInsOff`: item keys you switched off. `checkInAdapt`: `"auto"` (default; the plan changes when an answer calls for it) or `"off"` (only advise).
+- `glucoseUnit`: `"mgdl"` or `"mmol"` for display; stored values are always mg/dL.
+- `adapted` on a plan session: `{ on, mode, why, change, original }`. The check-in on date `on` changed it; `original` is the session as planned, put back when you undo or the answer changes.
+
+### Learning
+
+- `schedule.longRunPref`: the weekday your long run actually happens (learned or set). In auto mode it's used when that day is free.
+- `insightsOff`: ids of findings you dismissed for good. `insightsSnooze`: `{ family: date }`, findings of that kind stay hidden for 28 days.
+- `adaptiveKcal`: `true` to set the calorie target from your learned expenditure. Your own calorie range is kept in `targetsKcalBefore` while it's on, used until there's enough data, and restored when you turn it off.
 
 ### On the device (app only)
 
