@@ -52,14 +52,14 @@ It works offline once installed; weather, maps and AI need a connection.
 ### Sync between devices (optional)
 
 1. On GitHub, create a new **private** repository, e.g. `fitness-coach-data`.
-2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to **only that repository** and the permission **Contents: Read and write**.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=Open+Fitness+Coach+sync&contents=write&expires_in=366) (the link fills in **Contents: Read and write**). Set **Repository access → Only select repositories → that repository** yourself: the default can't see private repositories. If the app says it can't see the repository, edit the token's repository access; the token itself stays the same.
 3. In the app: Settings → Sync → paste the owner/repo and token. Do this on each device.
 
 Data is stored as readable JSON, one record per line: `app-data/core.json` and `app-data/log/YYYY-MM.json`. See [docs/DATA-FORMAT.md](docs/DATA-FORMAT.md).
 
 ### AI coach (optional)
 
-1. Get an API key from one of: [Claude (Anthropic)](https://platform.claude.com/), [OpenAI](https://platform.openai.com/api-keys) or [Gemini (Google AI Studio)](https://aistudio.google.com/apikey), and add a little credit where needed.
+1. No key yet? The app walks you through it, with buttons to the right pages: **Gemini** (Google AI Studio, free to start, no card; on the free tier Google may use your chats to improve its products), **Claude** (Claude Console, buy a little credit first) or **OpenAI** (platform.openai.com, $5 minimum credit). A Claude Pro or ChatGPT Plus subscription doesn't pay for API use.
 2. Paste it in setup's first step, or later in Settings → AI coach. The app recognises which company it's from, checks it straight away (lists your models and sends one tiny test message, so a key without credit shows up now), and picks a main model and a cheaper one for food logging. Change them under *Models and prices*.
 3. Set a monthly budget if you like.
 

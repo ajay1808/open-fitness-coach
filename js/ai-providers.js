@@ -10,11 +10,14 @@
 
 export const PROVIDERS = {
   anthropic: { id: 'anthropic', name: 'Claude', company: 'Anthropic', hint: 'sk-ant-…', host: 'api.anthropic.com',
-    keysUrl: 'https://platform.claude.com/settings/keys', pricingUrl: 'https://claude.com/pricing#api', billing: 'platform.claude.com → Billing' },
+    keysUrl: 'https://platform.claude.com/settings/keys', pricingUrl: 'https://claude.com/pricing#api', billing: 'platform.claude.com → Billing',
+    signupUrl: 'https://platform.claude.com/', billingUrl: 'https://platform.claude.com/settings/billing' },
   openai: { id: 'openai', name: 'OpenAI (GPT)', company: 'OpenAI', hint: 'sk-…', host: 'api.openai.com',
-    keysUrl: 'https://platform.openai.com/api-keys', pricingUrl: 'https://openai.com/api/pricing/', billing: 'platform.openai.com → Billing' },
+    keysUrl: 'https://platform.openai.com/api-keys', pricingUrl: 'https://openai.com/api/pricing/', billing: 'platform.openai.com → Billing',
+    signupUrl: 'https://platform.openai.com/signup', billingUrl: 'https://platform.openai.com/settings/organization/billing/overview' },
   gemini: { id: 'gemini', name: 'Gemini', company: 'Google', hint: 'AIza…', host: 'generativelanguage.googleapis.com',
-    keysUrl: 'https://aistudio.google.com/apikey', pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing', billing: 'aistudio.google.com → Billing' },
+    keysUrl: 'https://aistudio.google.com/apikey', pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing', billing: 'aistudio.google.com → Billing',
+    signupUrl: 'https://aistudio.google.com/apikey', billingUrl: 'https://aistudio.google.com/apikey' },
 };
 
 export function detectProvider(key = '') {
@@ -115,7 +118,8 @@ async function rest(provider, url, { key, body, method = body ? 'POST' : 'GET' }
     const msg = json?.error?.message || text.slice(0, 200) || res.statusText;
     if (res.status === 401 || (res.status === 400 && /api key/i.test(msg))) throw new AiError('auth', `Your ${name} key was rejected. Check it in Settings → AI coach.`);
     if (res.status === 403) throw new AiError('permission', `Your ${name} key isn’t allowed to do this: ${msg}`);
-    if (res.status === 429) throw new AiError('rate', /quota|billing|credit/i.test(msg) ? `${name}: out of credit or quota. Check ${PROVIDERS[provider].billing}.` : `${name} is rate limiting this key. Try again in a minute.`);
+    if ((res.status === 400 || res.status === 402) && /credit balance|billing|insufficient_quota|exceeded your current quota|payment/i.test(msg)) throw new AiError('billing', `${name}: no credit on this account yet. Add some in ${PROVIDERS[provider].billing}, then try again.`);
+    if (res.status === 429) throw new AiError(/quota|billing|credit/i.test(msg) ? 'billing' : 'rate', /quota|billing|credit/i.test(msg) ? `${name}: out of credit or quota. Check ${PROVIDERS[provider].billing}.` : `${name} is rate limiting this key. Try again in a minute.`);
     const err = new AiError('api', `${name} error ${res.status}: ${msg}`);
     err.status = res.status; err.raw = msg;
     throw err;

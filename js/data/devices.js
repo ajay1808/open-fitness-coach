@@ -228,7 +228,7 @@ export function coachSteps(a) {
 // ---------- Phone + laptop sync ----------
 export const SYNC_STEPS = [
   { id: 'sync-1', t: 'On GitHub, create a new **private** repository, for example `fitness-coach-data`.', link: ['New repository', 'https://github.com/new'] },
-  { id: 'sync-2', t: 'Create a **fine-grained token**: Repository access → **Only select repositories** → that one repo. Permissions → **Contents: Read and write**. Copy the token.', link: ['New fine-grained token', 'https://github.com/settings/personal-access-tokens/new'] },
+  { id: 'sync-2', t: 'Create a **fine-grained token** (the link fills in the name and **Contents: Read and write**). Set **Repository access** → **Only select repositories** → that one repo yourself: without it the app can’t see a private repository. Copy the token.', link: ['New fine-grained token', 'https://github.com/settings/personal-access-tokens/new?name=Open+Fitness+Coach+sync&description=Sync+for+Open+Fitness+Coach&expires_in=366&contents=write'] },
   { id: 'sync-3', t: 'Paste the owner, repository and token in **Settings** → **Sync**. Do the same on each device.', act: 'sync' },
 ];
 

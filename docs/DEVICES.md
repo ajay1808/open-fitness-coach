@@ -263,7 +263,7 @@ Strava’s rules don’t allow its data to be passed to apps like this one (incl
 ## Phone + laptop sync (optional)
 
 1. On GitHub, create a new **private** repository, for example `fitness-coach-data`. [New repository](https://github.com/new)
-2. Create a **fine-grained token**: Repository access → **Only select repositories** → that one repo. Permissions → **Contents: Read and write**. Copy the token. [New fine-grained token](https://github.com/settings/personal-access-tokens/new)
+2. Create a **fine-grained token** (the link fills in the name and **Contents: Read and write**). Set **Repository access** → **Only select repositories** → that one repo yourself: without it the app can’t see a private repository. Copy the token. [New fine-grained token](https://github.com/settings/personal-access-tokens/new?name=Open+Fitness+Coach+sync&description=Sync+for+Open+Fitness+Coach&expires_in=366&contents=write)
 3. Paste the owner, repository and token in **Settings** → **Sync**. Do the same on each device.
 
 - Your data is saved as JSON files in a private GitHub repository you own. GitHub stores it under its privacy policy.

@@ -32,7 +32,7 @@ export async function encrypt(text, { key, salt, iterations = ITER }) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(text)));
   return JSON.stringify({
-    schema: SCHEMA_ENC, note: 'Encrypted Open Fitness Coach backup. Restore it in the app (Settings → Your data) with your passphrase.',
+    schema: SCHEMA_ENC, note: 'Encrypted Open Fitness Coach backup. Restore it in the app (Settings → Backups) with your passphrase.',
     kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: b64(salt) }, cipher: { name: 'AES-GCM', iv: b64(iv) }, data: b64(data),
   });
 }

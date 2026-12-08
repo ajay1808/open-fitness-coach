@@ -51,10 +51,42 @@ async function gh(cfg, path, opts = {}) {
 const repoPath = (cfg) => `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
 const filePath = (cfg, shard) => `${(cfg.dir || 'app-data').replace(/\/$/, '')}/${shard}`;
 
+// Where to make a token, with the name and Contents: Read and write filled in. (GitHub can't
+// pre-select the repository: that one choice is the person's.)
+export const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Open+Fitness+Coach+sync&description=Sync+for+Open+Fitness+Coach&expires_in=366&contents=write';
+export const TOKENS_URL = 'https://github.com/settings/personal-access-tokens';
+
+// "ajay/repo", "https://github.com/ajay/repo(.git)" or plain names → { owner, repo }.
+export function parseRepo(owner = '', repo = '') {
+  const both = `${owner} ${repo}`;
+  const m = both.match(/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#\s]|$)/i) || repo.trim().match(/^([\w.-]+)\/([\w.-]+?)(?:\.git)?$/);
+  if (m) return { owner: m[1], repo: m[2] };
+  return { owner: owner.trim().replace(/^@/, ''), repo: repo.trim().replace(/\.git$/, '') };
+}
+
 export async function testConnection(cfg) {
-  const repo = await gh(cfg, repoPath(cfg));
-  if (!repo) throw new Error('Repository not found, or the token cannot see it.');
+  let repo;
+  try { repo = await gh(cfg, repoPath(cfg)); } catch (e) {
+    if (e.status === 401) throw Object.assign(new Error('GitHub didn’t accept this token. Copy it again (it starts with github_pat_), or make a new one: it may have expired.'), { fix: 'token' });
+    throw e;
+  }
+  if (!repo) throw await whyNotFound(cfg);
   return { private: repo.private, defaultBranch: repo.default_branch, canPush: repo.permissions?.push !== false };
+}
+
+// A 404 means "no such repository" or "this token can't see it". Work out which, in plain words.
+async function whyNotFound(cfg) {
+  const want = `${cfg.owner}/${cfg.repo}`;
+  const me = await gh(cfg, '/user').catch(() => null);
+  const seen = await gh(cfg, '/user/repos?per_page=100&sort=updated').then((l) => (l || []).filter((r) => r.private).map((r) => r.full_name)).catch(() => null);
+  const close = (seen || []).find((n) => n.toLowerCase().replace(/[^a-z0-9/]/g, '') === want.toLowerCase().replace(/[^a-z0-9/]/g, ''));
+  let msg;
+  if (close) msg = `Did you mean ${close}? Check the owner and repository spelling.`;
+  else if (seen && !seen.length) msg = `The token works, but it can’t see any private repository. On GitHub, open the token and choose Edit → Repository access → Only select repositories → ${cfg.repo}, with Permissions → Contents: Read and write. Save, then tap Test & connect again (the token stays the same).`;
+  else if (seen?.length) msg = `This token can see ${seen.slice(0, 3).join(', ')}${seen.length > 3 ? '…' : ''}, but not ${want}. Check the spelling, or add ${cfg.repo} to the token’s repository access on GitHub.`;
+  else msg = `GitHub can’t find ${want} with this token. Check the spelling, and that the token’s Repository access includes it (Only select repositories → ${cfg.repo}) with Contents: Read and write.`;
+  if (me?.login && cfg.owner && me.login.toLowerCase() !== cfg.owner.toLowerCase() && !close) msg += ` (This token belongs to ${me.login}; Owner says ${cfg.owner}.)`;
+  return Object.assign(new Error(msg), { fix: 'access' });
 }
 
 async function listRemote(cfg) {

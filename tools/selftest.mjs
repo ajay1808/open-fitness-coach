@@ -470,6 +470,33 @@ console.log('AI providers and coach team (mocked APIs)');
   await reset();
 }
 
+console.log('sync: plain-words connection problems');
+{
+  const sync = await import('../js/sync.js');
+  const realFetch = globalThis.fetch;
+  const J = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'content-type': 'application/json' } });
+  const run = async (routes, cfg) => {
+    globalThis.fetch = async (u) => { const path = String(u).replace('https://api.github.com', ''); for (const [re, r] of routes) if (re.test(path)) return r(); return J({}, 404); };
+    try { await sync.testConnection({ owner: 'sam', repo: 'coach-data', token: 't', ...cfg }); return null; } catch (e) { return e; } finally { globalThis.fetch = realFetch; }
+  };
+  await test('repo not visible: says to set the token’s repository access', async () => {
+    const e = await run([[/^\/user$/, () => J({ login: 'sam' })], [/^\/user\/repos/, () => J([])]]);
+    ok(e && e.fix === 'access' && /can’t see any private repository/.test(e.message) && /Only select repositories → coach-data/.test(e.message), e?.message);
+  });
+  await test('misspelled repo: suggests the one the token can see', async () => {
+    const e = await run([[/^\/user$/, () => J({ login: 'sam' })], [/^\/user\/repos/, () => J([{ full_name: 'sam/coach-data', private: true }])]], { repo: 'coachdata' });
+    ok(e && /Did you mean sam\/coach-data/.test(e.message), e?.message);
+  });
+  await test('bad token: says to copy it again', async () => {
+    const e = await run([[/^\/repos\//, () => J({ message: 'Bad credentials' }, 401)]]);
+    ok(e && e.fix === 'token' && /didn’t accept this token/.test(e.message), e?.message);
+  });
+  await test('pasted repo URL or owner/repo is understood', () => {
+    eq(sync.parseRepo('', 'https://github.com/sam/coach-data.git'), { owner: 'sam', repo: 'coach-data' });
+    eq(sync.parseRepo(' sam ', 'sam/coach-data'), { owner: 'sam', repo: 'coach-data' });
+  });
+}
+
 console.log('app shell');
 await test('service worker precaches every module', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');

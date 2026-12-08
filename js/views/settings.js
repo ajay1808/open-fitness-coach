@@ -13,13 +13,38 @@ import { aiPanel, aiInput, aiChange, aiClick } from '../flows/ai-ui.js';
 import { accountCard, accountClick, eraseMine } from '../flows/account-ui.js';
 import { installCard, installClick } from '../flows/install.js';
 import { weekStrip, aiPlanWeek } from '../flows/week-ui.js';
+import * as account from '../account.js';
+import * as bk from '../flows/backup.js';
+import { SERVICES, allowed } from '../privacy.js';
 import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFood, secPlace, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
 
 export const title = 'Settings';
 const PURPOSE = { food: 'Food logging', label: 'Label reading', coach: 'Coach chat', races: 'Race finder', review: 'Weekly review' };
-const SECTIONS = [['account', 'Account'], ['ai', 'AI coach'], ['about', 'You'], ['training', 'Week'], ['health', 'Health'], ['food', 'Food'], ['location', 'Place'], ['devices', 'Devices'], ['sync', 'Sync'], ['data', 'Backups'], ['privacy', 'Privacy'], ['legal', 'About']];
-
-const card = (id, h, body) => html`<section class="card" id="s-${id}" style="margin-top:12px;scroll-margin-top:120px"><h3 style="margin-bottom:10px">${h}</h3>${body}</section>`;
+// Settings is a short menu; each section opens on its own page (#/settings?s=<id>).
+const GOALS = { lose: 'Lose fat', recomp: 'Lose fat + build muscle', maintain: 'Maintain', gain: 'Build muscle' };
+const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `${Math.max(1, m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const GROUPS = [
+  ['You', [
+    ['account', 'Account', 'user', () => (account.currentUser() ? `Signed in as ${account.currentUser()}` : 'No sign-in in this browser')],
+    ['ai', 'AI coach', 'coach', () => (ai.hasKey() ? `${ai.providerInfo()?.name} · ${usd(ai.spend().month)} this month` : 'Not set up: free option, 2–5 min')],
+    ['about', 'You & your goals', 'trophy', (p) => [p.name, GOALS[p.bodyGoal]].filter(Boolean).join(' · ') || 'Body, goal, fitness'],
+    ['training', 'Your week & equipment', 'calendar', () => { const w = app.planMeta()?.week; return w ? `${w.runDays?.length || 0} runs, ${w.strengthDays?.length || 0} strength a week` : 'Days, sports, equipment'; }],
+    ['health', 'Health & medicines', 'heart', (p) => { const g = (p.guardrails || []).filter((x) => x.active !== false).length, m = (p.medications || []).length; return g || m ? `${g} health note${g === 1 ? '' : 's'} · ${m} medicine${m === 1 ? '' : 's'}` : 'Injuries, surgery, medicines'; }],
+    ['food', 'Food', 'food', () => 'Diet, cuisines, targets'],
+    ['location', 'Place, weather & store', 'pin', (p) => p.location?.name || 'Not set'],
+  ]],
+  ['Connections', [
+    ['devices', 'Devices & apps', 'activity', (p) => ((p.tracking?.trackers || []).length ? 'Set up' : 'Watch, phone, apps, files')],
+    ['sync', 'Phone + laptop sync', 'refresh', () => { const c = sync.config(), st = sync.getStatus(); return !c?.token ? 'Off' : st.state === 'error' ? 'Problem: tap to fix' : `On · ${c.owner}/${c.repo}${st.at ? ` · ${ago(st.at)}` : ''}`; }],
+    ['data', 'Backups & your data', 'download', () => { const l = bk.lastBackup(); return l ? `Last backup ${ago(l.at)}` : 'No backup yet'; }],
+    ['privacy', 'Privacy & permissions', 'lock', () => `${SERVICES.filter((x) => allowed(x.id)).length} of ${SERVICES.length} outside services on`],
+  ]],
+  ['App', [
+    ['legal', 'Appearance, install & about', 'info', () => 'Theme, home screen, disclaimer'],
+  ]],
+];
+const ITEMS = Object.fromEntries(GROUPS.flatMap(([, list]) => list.map((x) => [x[0], x])));
+const status = (fn, p) => { try { return fn(p); } catch { return ''; } };
 
 const aiSection = () => aiPanel();
 
@@ -44,47 +69,61 @@ function syncSection() {
     <p class="small muted" style="margin:0">Use the app on your phone and laptop with the same data, and keep a history of every change, in a <b>private</b> GitHub repository you own. Without sync, data stays on this device only.</p>
     <details class="card flat"><summary style="cursor:pointer"><b>How to set it up (5 min)</b></summary><ol class="small" style="padding-left:18px">
       <li>Create a new <b>private</b> repository on GitHub (e.g. <code>fitness-coach-data</code>).</li>
-      <li>GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository access: <b>only that repository</b>. Permissions: <b>Contents: Read and write</b>. Pick an expiry.</li>
+      <li><a href="${sync.TOKEN_URL}" target="_blank" rel="noopener">Make a token on GitHub</a> (name and permission are filled in). Then set <b>Repository access → Only select repositories → your repository</b>: GitHub can’t fill that in, and without it the app can’t see a private repository. Generate, and copy the token.</li>
       <li>Paste the owner, repository name and token below and press Test. Repeat on each device.</li>
       <li>Optional: open that repository in Claude Code for a free coach that reads and edits the same files.</li></ol></details>
     <form id="sf" class="stack" autocomplete="off">
-      <div class="grid2"><label class="field">Owner<input name="owner" value="${c.owner || ''}" placeholder="your-github-username" spellcheck="false"></label><label class="field">Repository<input name="repo" value="${c.repo || ''}" placeholder="fitness-coach-data" spellcheck="false"></label></div>
+      <div class="grid2"><label class="field">Owner<input name="owner" value="${c.owner || ''}" placeholder="your-github-username" spellcheck="false" autocapitalize="off"></label><label class="field">Repository<input name="repo" value="${c.repo || ''}" placeholder="fitness-coach-data" spellcheck="false" autocapitalize="off"></label></div>
       <div class="grid2"><label class="field">Branch<input name="branch" value="${c.branch || 'main'}"></label><label class="field">Folder<input name="dir" value="${c.dir || 'app-data'}"></label></div>
-      <label class="field">Fine-grained token ${c.token ? html`<span class="small muted">(saved …${c.token.slice(-4)})</span>` : ''}<input name="token" type="password" placeholder="${c.token ? 'Leave blank to keep the saved token' : 'github_pat_…'}" spellcheck="false"></label>
+      <label class="field">Fine-grained token ${c.token ? html`<span class="small muted">(saved …${c.token.slice(-4)})</span>` : ''}<input name="token" type="password" placeholder="${c.token ? 'Leave blank to keep the saved token' : 'github_pat_…'}" spellcheck="false" autocapitalize="off"></label>
     </form>
+    <div id="sync-err" role="alert" aria-live="polite"></div>
     <div class="row wrap"><button class="btn primary sm" data-act="sync-save" type="button">Test & connect</button>${c.token ? html`<button class="btn sm" data-act="sync-now" type="button">${icon('refresh', 16)} Sync now</button><button class="btn ghost sm danger" data-act="sync-off" type="button">Disconnect</button>` : ''}</div>
     <div class="small ${st.state === 'error' ? '' : 'muted'}" style="${st.state === 'error' ? 'color:var(--bad)' : ''}">Status: ${st.message || st.state}${st.at ? ` · ${new Date(st.at).toLocaleString()}` : ''}</div>
   </div>`;
 }
 
+function sectionBody(id, p, theme) {
+  switch (id) {
+    case 'account': return accountCard();
+    case 'ai': return aiSection();
+    case 'about': return html`${secAbout(p)}<hr class="sep">${secGoals(p)}`;
+    case 'training': return html`${weekCard()}<hr class="sep">${secTraining(p)}<hr class="sep">${secEquipment(p)}`;
+    case 'health': return secHealth(p);
+    case 'food': return secFood(p);
+    case 'location': return secPlace(p);
+    case 'devices': return devicesCard();
+    case 'sync': return syncSection();
+    case 'data': return html`<div class="stack">${backupCard()}<hr class="sep">
+      <button class="btn danger sm" data-act="wipe" type="button" style="justify-self:start">${icon('trash', 16)} Remove my profile and data from this device</button></div>`;
+    case 'privacy': return privacyPanel();
+    case 'legal': return html`<div class="stack">
+      <div class="field"><span>Appearance</span>${seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme)}</div>
+      <div class="row wrap"><button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
+      ${installCard()}<div class="small">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
+      <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p></div></div>`;
+    default: return '';
+  }
+}
+
 export function render(params) {
   const p = app.profile() || defaultProfile();
   const theme = store.local('theme', 'auto');
+  const item = ITEMS[params.s];
+  if (item) {
+    return html`<a class="btn ghost sm" href="#/settings" style="margin:8px 0 2px;padding-left:4px">${icon('left', 16)} Settings</a>
+      <h1 style="margin:2px 0 12px">${item[1]}</h1>
+      <section class="card" id="s-${item[0]}">${sectionBody(item[0], p, theme)}</section>
+      <div style="height:24px"></div>`;
+  }
   return html`
-  <div class="row" style="margin:8px 0 6px"><h1 class="grow">Settings</h1></div>
-  <nav class="set-nav" aria-label="Settings sections">${SECTIONS.map(([id, l]) => html`<a class="chip ${params.s === id ? 'on' : ''}" href="#/settings?s=${id}">${l}</a>`)}</nav>
-  ${card('account', 'Account', accountCard())}
-  ${card('ai', 'AI coach', aiSection())}
-  ${card('about', 'You & your goals', html`${secAbout(p)}<hr class="sep">${secGoals(p)}`)}
-  ${card('training', 'Your week & equipment', html`${weekCard()}<hr class="sep">${secTraining(p)}<hr class="sep">${secEquipment(p)}`)}
-  ${card('health', 'Health guardrails & medicines', secHealth(p))}
-  ${card('food', 'Food preferences & targets', secFood(p))}
-  ${card('location', 'Location, weather & store', secPlace(p))}
-  ${card('devices', 'Devices & apps', devicesCard())}
-  ${card('sync', 'Phone + laptop sync', syncSection())}
-  ${card('data', 'Backups & your data', html`<div class="stack">${backupCard()}
-    <hr class="sep">
-    <div class="row wrap"><button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
-    <div class="field"><span>Appearance</span>${seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme)}</div>
-    <button class="btn danger sm" data-act="wipe" type="button" style="justify-self:start">${icon('trash', 16)} Remove my profile and data from this device</button></div>`)}
-  ${card('privacy', 'Privacy & permissions', privacyPanel())}
-  ${card('legal', 'About & install', html`${installCard()}<div class="small" style="margin-top:10px">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
-    <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p></div>`)}
+  <h1 style="margin:8px 0 6px">Settings</h1>
+  ${GROUPS.map(([name, list]) => html`<div class="set-group">${name}</div>
+    <div class="card set-list">${list.map(([id, title, ic, fn]) => html`<a class="li set-row" href="#/settings?s=${id}">${icon(ic, 20)}<div class="grow"><div class="t">${title}</div><div class="s">${status(fn, p)}</div></div>${icon('right', 18)}</a>`)}</div>`)}
   <div style="height:24px"></div>`;
 }
 
 export function bind(root, params) {
-  if (params.s) requestAnimationFrame(() => document.getElementById(`s-${params.s}`)?.scrollIntoView({ block: 'start' }));
   bindProfileForm(root);
   backupMounted(root);
   privacyMounted(root);
@@ -114,9 +153,13 @@ export function bind(root, params) {
     if (a === 'sync-save') {
       const d = formData($('#sf', root));
       const prev = sync.config() || {};
-      const cfg = { owner: d.owner, repo: d.repo, branch: d.branch || 'main', dir: d.dir || 'app-data', token: d.token || prev.token };
-      if (!cfg.owner || !cfg.repo || !cfg.token) { toast('Owner, repository and token are required'); return; }
-      await busy(b, async () => {
+      const { owner, repo } = sync.parseRepo(d.owner, d.repo);
+      const cfg = { owner, repo, branch: d.branch || 'main', dir: d.dir || 'app-data', token: (d.token || prev.token || '').replace(/\s+/g, '') };
+      const errEl = $('#sync-err', root);
+      const showErr = (e) => { errEl.innerHTML = String(html`<div class="msg warning">${icon('alert', 18, 'ic')}<div>${e.message}${e.fix === 'access' || e.fix === 'token' ? html`<div style="margin-top:6px"><a href="${e.fix === 'access' ? sync.TOKENS_URL : sync.TOKEN_URL}" target="_blank" rel="noopener">${e.fix === 'access' ? 'Open your GitHub tokens' : 'Make a new token'} ${icon('external', 12)}</a></div>` : ''}</div></div>`); };
+      errEl.innerHTML = '';
+      if (!cfg.owner || !cfg.repo || !cfg.token) { showErr(new Error('Owner, repository and token are all needed.')); return; }
+      await busy(b, async () => { try {
         const info = await sync.testConnection(cfg);
         if (!info.private) throw new Error('That repository is PUBLIC. Your health data must go in a private repository: make it private on GitHub, then try again.');
         if (!info.canPush) throw new Error('The token can read but not write. Give it Contents: Read and write.');
@@ -125,7 +168,7 @@ export function bind(root, params) {
         await sync.syncNow({ reason: 'connected' });
         toast(sync.getStatus().state === 'ok' ? 'Connected and synced' : sync.getStatus().message);
         root.innerHTML = String(render(params)); bind(root, params);
-      }, 'Testing…');
+      } catch (e) { showErr(e); } }, 'Testing…');
     }
     if (a === 'sync-now') await busy(b, async () => { await sync.syncNow({ reason: 'manual' }); toast(sync.getStatus().message); }, 'Syncing…');
     if (a === 'sync-off') { if (await confirmSheet('Disconnect sync on this device? Your data stays here and in the repository.', { ok: 'Disconnect' })) { sync.setConfig(null); location.reload(); } }

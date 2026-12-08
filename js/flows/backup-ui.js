@@ -1,4 +1,4 @@
-// Settings → Your data: backups to iCloud Drive / Google Drive / a folder / a file, restore, and an
+// Settings → Backups: backups to iCloud Drive / Google Drive / a folder / a file, restore, and an
 // optional passphrase. Plus the Today reminder when nothing has been backed up for a while.
 import * as store from '../store.js';
 import * as sync from '../sync.js';

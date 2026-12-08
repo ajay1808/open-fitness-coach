@@ -2,6 +2,7 @@
 import * as store from '../store.js';
 import { backupNudge, snoozeBackupNudge } from '../flows/backup-ui.js';
 import * as app from '../app.js';
+import * as ai from '../ai.js';
 import { today, addDays, fmtDate, range, mondayOf, DOW_SHORT, diffDays, relDay } from '../lib/dates.js';
 import { dailyFeedback, readiness } from '../engine/coach.js';
 import { dayTotals } from '../engine/nutrition.js';
@@ -109,8 +110,16 @@ function setupNudge() {
 
 // One setup card at a time, so Today stays about today: install (phones), then devices, then backups.
 function oneNudge() {
-  for (const f of [installNudge, setupNudge, backupNudge]) { const h = f(); if (String(h || '').trim()) return h; }
+  for (const f of [aiNudge, installNudge, setupNudge, backupNudge]) { const h = f(); if (String(h || '').trim()) return h; }
   return '';
+}
+
+// No AI key yet (for example after bringing data in from sync, which skips setup): offer the guided setup.
+function aiNudge() {
+  if (ai.hasKey() || store.local('aiNudgeOff')) return '';
+  return html`<div class="card nudge" style="margin-top:12px"><div class="row" style="align-items:flex-start">${icon('coach', 20)}<div class="grow"><b>Set up your AI coach</b>
+    <p class="small muted" style="margin:2px 0 8px">2–5 minutes, with a free option, step by step. It drafts your week, logs meals from plain words and moves sessions when life gets in the way.</p>
+    <div class="row"><a class="btn sm teal" href="#/settings?s=ai">Set it up ${icon('right', 14)}</a><button class="btn sm ghost" data-act="ai-nudge-off" type="button">Not now</button></div></div></div></div>`;
 }
 
 // Phones only: a one-time "put it on your home screen" card, until installed or dismissed.
@@ -128,6 +137,7 @@ export function bind(root, params, { enter }) {
     const b = e.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'checkin') checkInSheet(today());
     if (b.dataset.act === 'backup-later') { snoozeBackupNudge(); b.closest('.nudge')?.remove(); }
+    if (b.dataset.act === 'ai-nudge-off') { store.setLocal('aiNudgeOff', true); b.closest('.nudge')?.remove(); }
     if (b.dataset.act === 'nudge-off') { store.setLocal('setupNudgeOff', b.dataset.sec); b.closest('.nudge')?.remove(); }
     if (b.dataset.act === 'log-any') { const { logWorkoutSheet } = await import('../flows/train.js'); logWorkoutSheet({ date: today(), type: 'walk' }); }
     if (b.dataset.act === 'log-tpl') logTemplate(today(), { templateId: b.dataset.tpl, slot: b.dataset.slot });

@@ -21,8 +21,8 @@ function connections() {
     { name: 'Private sync (GitHub)', on: !!s?.token, detail: s?.token ? `Your data is saved in ${s.owner}/${s.repo}.` : 'Saves your data in a private repository you own.', stop: 'Settings → Sync → Disconnect, and delete the token on GitHub.' },
     { name: 'intervals.icu', on: !!icu?.key, detail: 'Reads activities and sleep/recovery from your intervals.icu account.', stop: 'Settings → Devices → Disconnect, and delete the API key in intervals.icu.' },
     { name: 'Garmin direct (GitHub Action)', on: garmin, detail: 'A job in your repository fetches Garmin data; this app never sees the token.', stop: 'Delete .github/workflows/garmin-sync.yml and the GARMIN_TOKEN secret, and revoke the token in Garmin Connect.' },
-    ...(bk.driveEnabled() ? [{ name: 'Google Drive backups', on: !!store.local('driveLinked'), detail: 'Backups in the folder this app created; it can’t see other files.', stop: 'Settings → Your data → Disconnect, and remove the app at myaccount.google.com/permissions.' }] : []),
-    { name: 'Backup folder', on: !!bk.folder(), detail: bk.folder() ? `Daily backups to ${bk.folder().name} on this computer.` : 'Backups to a folder you pick.', stop: 'Settings → Your data → Stop.' },
+    ...(bk.driveEnabled() ? [{ name: 'Google Drive backups', on: !!store.local('driveLinked'), detail: 'Backups in the folder this app created; it can’t see other files.', stop: 'Settings → Backups → Disconnect, and remove the app at myaccount.google.com/permissions.' }] : []),
+    { name: 'Backup folder', on: !!bk.folder(), detail: bk.folder() ? `Daily backups to ${bk.folder().name} on this computer.` : 'Backups to a folder you pick.', stop: 'Settings → Backups → Stop.' },
   ];
   return html`<div class="pv-list">${list.map((c) => html`<div class="pv-row"><span class="pill ${c.on ? 'good' : ''}">${c.on ? 'On' : 'Off'}</span><div><b>${c.name}</b><div class="small muted">${c.detail}${c.on ? html` <b>To stop:</b> ${c.stop}` : ''}</div></div></div>`)}</div>`;
 }
