@@ -28,3 +28,5 @@ jobs:
           find js tools -name '*.js' -o -name '*.mjs' | grep -v '/vendor/' | while read -r f; do node --check "$f" || exit 1; done
       - name: Self-test
         run: node tools/selftest.mjs
+      - name: Translation dictionaries
+        run: node tools/i18n-check.mjs

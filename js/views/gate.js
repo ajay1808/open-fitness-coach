@@ -1,5 +1,6 @@
 // The door: create a profile (user ID + password), sign in, or set up this device from a link.
 // Runs before the app, because each person's data is encrypted until they sign in.
+import { langField, langChange } from '../flows/lang-ui.js';
 import * as store from '../store.js';
 import * as account from '../account.js';
 import { html, icon, toast, busy, $, sheet, confirmSheet } from '../ui.js';
@@ -67,6 +68,7 @@ function screen(mode, opts = {}) {
       ${mode === 'create' && !opts.legacy && !account.accounts().length ? otherDevice : ''}
       ${mode === 'create' && account.accounts().length ? html`<button class="btn ghost" data-g="back" type="button">${icon('left', 16)} Back to sign in</button>` : ''}
       ${installCard()}
+      <div style="justify-self:center">${langField({ compact: true })}</div>
     </div></div>`;
 }
 
@@ -101,7 +103,7 @@ export async function run() {
           footer: html`<button class="btn primary" data-close type="button">OK</button>` });
       }
     };
-    root.onchange = (e) => { if (e.target.name === 'pick') { const f = $('#g-signin', root); f.userId.value = e.target.value; f.password.focus(); } };
+    root.onchange = (e) => { if (e.target.matches?.('[data-lang]')) { langChange(e); return; } if (e.target.name === 'pick') { const f = $('#g-signin', root); f.userId.value = e.target.value; f.password.focus(); } };
     root.onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target, btn = f.querySelector('button[type=submit]');

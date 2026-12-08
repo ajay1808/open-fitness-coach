@@ -4,7 +4,7 @@ import { installConsentButtons } from './privacy.js';
 import './flows/install.js'; // listens for the browser's install prompt from the start
 import * as sync from './sync.js';
 import * as app from './app.js';
-import { today, addDays } from './lib/dates.js';
+import { today, addDays, LOCALE } from './lib/dates.js';
 import { html, icon, $, toast } from './ui.js';
 import * as todayView from './views/today.js';
 import * as foodView from './views/food.js';
@@ -18,10 +18,13 @@ import * as shopView from './views/shop.js';
 import * as racesView from './views/races.js';
 import * as settingsView from './views/settings.js';
 import * as welcomeView from './views/welcome.js';
+import * as reportView from './views/report.js';
+import { updateBadge } from './flows/reminders.js';
+import * as i18n from './i18n.js';
 
-const VIEWS = { today: todayView, food: foodView, train: trainView, run: runView, activity: activityView, progress: progressView, coach: coachView, shop: shopView, races: racesView, settings: settingsView, welcome: welcomeView };
+const VIEWS = { today: todayView, food: foodView, train: trainView, run: runView, activity: activityView, progress: progressView, coach: coachView, shop: shopView, races: racesView, settings: settingsView, report: reportView, welcome: welcomeView };
 const TABS = [['today', 'Today', 'today'], ['food', 'Food', 'food'], ['train', 'Train', 'train'], ['run', 'Run', 'run'], ['progress', 'Progress', 'progress'], ['coach', 'Coach', 'coach']];
-const TAB_OF = { shop: 'food', races: 'train' };
+const TAB_OF = { shop: 'food', races: 'train', report: 'progress' };
 
 const main = () => $('#view');
 let current = null;
@@ -62,7 +65,7 @@ function render({ enter = false } = {}) {
   drawNav();
   const tab = TAB_OF[name] || name;
   document.querySelectorAll('.tab').forEach((t) => { if (t.dataset.tab === tab) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
-  document.title = `${view.title || 'Coach'} · Open Fitness Coach`;
+  document.title = `${i18n.t(view.title || 'Coach')} · Open Fitness Coach`;
   $('#nav').hidden = name === 'welcome';
 }
 
@@ -100,7 +103,7 @@ function buildChrome() {
 }
 
 function drawSync(s) {
-  const label = { off: 'Sync off: data is on this device only', ok: `Synced ${s.at ? new Date(s.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}`, syncing: 'Syncing…', error: `Sync error: ${s.message}`, offline: 'Offline: saved on this device' }[s.state] || s.message;
+  const label = { off: 'Sync off: data is on this device only', ok: `Synced ${s.at ? new Date(s.at).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }) : ''}`, syncing: 'Syncing…', error: `Sync error: ${s.message}`, offline: 'Offline: saved on this device' }[s.state] || s.message;
   const b = $('#sync-btn');
   b.innerHTML = String(html`${icon('cloud', 22)}<span class="sync-dot ${s.state}"></span>`);
   b.title = label; b.setAttribute('aria-label', label);
@@ -125,6 +128,7 @@ async function maintainPlan() {
 
 async function boot() {
   applyTheme();
+  await i18n.init(); // before the sign-in screen, so it's in the right language too
   // Each person's data is encrypted until they sign in (views/gate.js).
   await (await import('./views/gate.js')).run();
   buildChrome();
@@ -134,8 +138,13 @@ async function boot() {
   render({ enter: true });
   addEventListener('hashchange', () => render({ enter: true }));
   store.subscribe(() => scheduleRender());
+  let badgeTimer = null;
+  const badge = () => { clearTimeout(badgeTimer); badgeTimer = setTimeout(() => updateBadge(), 500); };
+  store.subscribe(badge);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') badge(); });
+  badge();
   document.addEventListener('focusout', () => { if (pending) setTimeout(() => { if (pending && !typing()) { pending = false; render(); } }, 120); });
-  setInterval(() => { if (today() !== lastDay) { lastDay = today(); maintainPlan().then(() => render()); backupOnOpen(); } }, 60000);
+  setInterval(() => { if (today() !== lastDay) { lastDay = today(); maintainPlan().then(() => render()); backupOnOpen(); updateBadge(); } }, 60000);
   if (sync.config()?.token) { sync.startAutoSync(); await sync.syncNow({ reason: 'open' }).catch(() => {}); }
   else sync.startAutoSync();
   maintainPlan().catch((e) => console.error(e));

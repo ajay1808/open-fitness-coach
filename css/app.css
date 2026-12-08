@@ -460,3 +460,47 @@ details.idea[open] .chev { transform: rotate(90deg); }
 .rp { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; }
 .rp .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; } .rp .bar i { display: block; height: 100%; border-radius: 3px; }
 @media (forced-colors: active) { .rec-dial { border: 2px solid CanvasText; } }
+
+/* ---- printing (pace band, clinician report) ---- */
+#print-root { display: none; }
+@media print {
+  body.printing > *:not(#print-root) { display: none !important; }
+  body.printing { background: #fff !important; }
+  body.printing #print-root { display: block; }
+  #print-root { color: #000; background: #fff; font: 10.5pt/1.4 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  #print-root h1 { font-size: 16pt; margin: 0 0 2pt; } #print-root h2 { font-size: 12pt; margin: 14pt 0 4pt; border-bottom: 1px solid #999; padding-bottom: 2pt; }
+  #print-root h3 { font-size: 10.5pt; margin: 8pt 0 2pt; } #print-root p { margin: 3pt 0; } #print-root .muted { color: #444; } #print-root .small { font-size: 9pt; }
+  #print-root table { border-collapse: collapse; width: 100%; margin: 4pt 0; } #print-root th, #print-root td { border: 1px solid #bbb; padding: 2pt 5pt; text-align: left; vertical-align: top; }
+  #print-root th { background: #eee; } #print-root .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #print-root .flag { font-weight: 700; } #print-root section { break-inside: avoid; } #print-root svg { max-width: 100%; }
+  #print-root .band { width: 64mm; border: 1.5px solid #000; padding: 4pt; margin-right: 6mm; display: inline-block; vertical-align: top; }
+  #print-root .band td { padding: 1pt 4pt; font-size: 10pt; }
+  @page { margin: 14mm; }
+}
+
+/* ---- race plan ---- */
+.rp-target { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.rp-target .num { font-size: 34px; line-height: 1; }
+.splits { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.splits td, .splits th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.splits th { font-size: 12px; color: var(--muted); font-weight: 600; } .splits td.r, .splits th.r { text-align: right; }
+.timeline { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; }
+.timeline li { display: grid; grid-template-columns: 120px 1fr; gap: 10px; } .timeline b { font-size: 13px; }
+@media (max-width: 420px) { .timeline li { grid-template-columns: 1fr; gap: 2px; } }
+.idea .steps { margin: 0 0 12px 28px; } .idea .steps ol { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.report-preview { overflow-x: auto; }
+.report-preview h1 { font-size: 22px; } .report-preview h2 { font-size: 17px; margin: 18px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.report-preview h3 { font-size: 14px; margin: 10px 0 4px; } .report-preview p { margin: 4px 0; }
+.report-preview table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.report-preview th, .report-preview td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+.report-preview th { color: var(--muted); font-weight: 600; } .report-preview .num { text-align: right; }
+
+/* ---- reminders (Settings → Reminders) ---- */
+.rem-sec { border-top: 1px solid var(--line); padding-top: 10px; }
+.rem-h { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.rem-h input[type=checkbox]:not(.switch) { width: 18px; height: 18px; accent-color: var(--lagoon); margin-top: 1px; }
+.rem-sec fieldset { border: 0; padding: 0; margin: 8px 0 0 54px; min-width: 0; display: grid; gap: 8px; }
+.rem-sec fieldset:disabled { opacity: .45; }
+@media (max-width: 420px) { .rem-sec fieldset { margin-left: 0; } }
+.lang-pick { gap: 6px; align-items: center; color: var(--muted); }
+.lang-pick select { width: auto; padding: 4px 8px; min-height: 0; }

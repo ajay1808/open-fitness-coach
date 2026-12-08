@@ -7,6 +7,9 @@ import { dayTotals } from '../engine/nutrition.js';
 import { DIET_MODES } from '../engine/events.js';
 import { medicationNotes } from '../data/medications.js';
 import { html, icon, meter, msgList, round, sheet, toast, busy } from '../ui.js';
+import { pantryMatches, mealMacros } from '../engine/mealplan.js';
+import { MEAL_BY_ID } from '../data/meals.js';
+import * as ai from '../ai.js';
 import { quickBar, bindQuickBar, mealList, handleMealClick, searchSheet, foodSheet, barcodeSheet, logTemplate, mealIdea, deleteFood, SLOTS } from '../flows/food.js';
 
 export const title = 'Food';
@@ -60,7 +63,41 @@ export function render(params) {
     : mp.meals?.length ? html`<div class="card"><p class="small muted" style="margin:0 0 2px">Tap a meal for its ingredients and amounts.</p><div class="list">${mp.meals.map((x) => mealIdea(x))}</div>
       ${mp.totals ? html`<p class="small muted" style="margin-top:8px">Plan total: ${round(mp.totals.kcal)} kcal · ${round(mp.totals.protein)} g protein · ${round(mp.totals.fiber)} g fiber · ${round(mp.totals.probiotic, 1)} probiotic. ${mp.generated ? 'Built from your diet, cuisines and pantry.' : 'Saved plan.'}</p>` : ''}
       ${mp.generated ? html`<button class="btn sm" data-act="keep" type="button">${icon('lock', 16)} Keep this plan</button>` : ''}</div>`
-      : html`<div class="card small muted">No meal templates fit your diet settings yet: check Settings → Food.</div>`}`;
+      : html`<div class="card small muted">No meal templates fit your diet settings yet: check Settings → Food.</div>`}
+
+  ${pantrySection(p)}`;
+}
+
+// Cook from your pantry: meals you can make now (or with one or two things), with steps.
+function pantrySection(p) {
+  const lib = app.library(), pantry = app.pantryStatusMap();
+  const stocked = Object.values(pantry).filter((v) => v === 'have' || v === 'low').length;
+  const head = html`<div class="section"><h2>Cook from your pantry</h2></div>`;
+  if (stocked < 3) return html`${head}<div class="card small muted">Mark what’s in your kitchen in <a href="#/shop">Shopping → Pantry</a> and the meals you can make right now show up here, with steps.</div>`;
+  const list = pantryMatches({ diet: p.diet, pantry, foods: lib, limit: 6 });
+  const name = (id) => lib[id]?.name || id;
+  return html`${head}
+  <div class="card">${list.length ? html`<p class="small muted" style="margin:0 0 2px">Ready now, or with one or two things to buy. Tap for amounts and steps.</p>
+    <div class="list">${list.map((x) => mealIdea({ templateId: x.meal.id, title: x.meal.title, slot: x.meal.slots[0], macros: x.macros, prep: x.meal.prep, missing: x.missing.map(name), missingLabel: 'To buy' }, { lib, pantry,
+      extra: html`<div class="row wrap" style="margin:0 0 12px 28px;gap:6px">${x.missing.length ? html`<span class="grow"></span>` : html`<span class="small grow" style="color:var(--good)">${icon('check', 14)} You have everything</span>`}
+        <button class="btn sm" data-act="plan-tpl" data-tpl="${x.meal.id}" data-slot="${x.meal.slots[0]}" type="button">${icon('calendar', 14)} Plan for tomorrow</button></div>` }))}</div>
+    <p class="small muted" style="margin-top:8px">Planning a meal puts anything missing on your shopping list.</p>`
+    : html`<p class="small muted" style="margin:0">Nothing in the library fits what you have yet. Add a few staples to the pantry, or ask the coach.</p>`}
+    ${ai.hasKey() ? html`<button class="btn sm teal" data-act="pantry-ai" type="button" style="margin-top:8px">${icon('sparkles', 16)} Ask the coach for a recipe from my pantry</button>` : ''}</div>`;
+}
+
+// Put a template into tomorrow's meal plan, in its slot.
+async function planTomorrow(templateId, slot) {
+  const d = addDays(today(), 1);
+  const tpl = MEAL_BY_ID[templateId];
+  const mp = app.mealPlanFor(d);
+  const entry = { slot, templateId, title: tpl.title, macros: mealMacros(tpl, app.library()), prep: tpl.prep };
+  const meals = [...(mp.meals || [])];
+  const i = meals.findIndex((m) => m.slot === slot);
+  if (i >= 0) meals[i] = entry; else meals.push(entry);
+  const totals = meals.reduce((a, m) => { for (const k of ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'probiotic']) a[k] = round((a[k] || 0) + (m.macros?.[k] || 0), 1); return a; }, {});
+  await app.saveMealPlan({ ...mp, meals, totals, generated: false });
+  toast(`Planned for tomorrow’s ${slot}`);
 }
 
 function myFoodsSheet() {
@@ -89,6 +126,8 @@ export function bind(root, params) {
     if (a === 'mine') myFoodsSheet();
     if (a === 'scan') barcodeSheet({ date: d });
     if (a === 'log-tpl') logTemplate(d, { templateId: b.dataset.tpl, slot: b.dataset.slot, scale: Number(b.dataset.scale) || 1 });
+    if (a === 'plan-tpl') await planTomorrow(b.dataset.tpl, b.dataset.slot);
+    if (a === 'pantry-ai') { sessionStorage.setItem('ofc.coachDraft', 'What can I cook right now from my pantry? Check what I have, fit it to my diet and what I still need to eat today, and give me the steps.'); location.hash = '#/coach'; }
     if (a === 'shuffle') {
       const prev = app.mealPlanFor(d);
       const mp = app.mealPlanFor(d, { refresh: true });

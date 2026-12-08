@@ -6,7 +6,7 @@ import * as ai from '../ai.js';
 import * as sync from '../sync.js';
 import { DISCLAIMER } from '../data/legal.js';
 import { APP_REPO } from '../config.js';
-import { html, icon, seg, bindSegs, toast, busy, $, usd, confirmSheet, formData, round } from '../ui.js';
+import { html, icon, seg, bindSegs, toast, busy, $, usd, confirmSheet, formData, round, U } from '../ui.js';
 import { devicesCard, guideChange, guideClick } from '../flows/device-guide.js';
 import { backupCard, backupMounted, backupChange, backupClick } from '../flows/backup-ui.js';
 import { privacyPanel, privacyMounted, privacyChange, privacyClick } from '../flows/privacy-ui.js';
@@ -18,6 +18,11 @@ import * as account from '../account.js';
 import * as bk from '../flows/backup.js';
 import { SERVICES, allowed } from '../privacy.js';
 import { REGIONS, regionOf, myStores } from '../data/stores.js';
+import { shoesPanel, shoesClick, shoesSubmit } from '../flows/gear.js';
+import { remindersPanel, remindersChange, remindersClick, calendarState } from '../flows/reminders.js';
+import { fmtDate } from '../lib/dates.js';
+import * as i18n from '../i18n.js';
+import { langField, langChange } from '../flows/lang-ui.js';
 import { secAbout, secGoals, secHealth, secTraining, secEquipment, secFood, secPlace, secShop, bindProfileForm, profileClick, defaultProfile } from './profile-form.js';
 
 export const title = 'Settings';
@@ -31,7 +36,10 @@ const GROUPS = [
     ['ai', 'AI coach', 'coach', () => (ai.hasKey() ? `${ai.providerInfo()?.name} · ${usd(ai.spend().month)} this month` : 'Not set up: free option, 2–5 min')],
     ['about', 'You & your goals', 'trophy', (p) => [p.name, GOALS[p.bodyGoal]].filter(Boolean).join(' · ') || 'Body, goal, fitness'],
     ['training', 'Your week & equipment', 'calendar', (p) => { const w = app.planMeta()?.week; if (!w) return 'Days, sports, equipment'; const sp = (p.sports || []).filter((x) => x.active !== false).reduce((a, x) => a + (x.days || []).length, 0); return [w.runDays?.length ? `${w.runDays.length} runs` : '', w.strengthDays?.length ? `${w.strengthDays.length} strength` : '', sp ? `${sp} sport` : ''].filter(Boolean).join(', ') + ' a week'; }],
+    ['reminders', 'Reminders', 'bell', () => { const st = calendarState(); return !st ? 'Calendar alerts: sessions, check-in, bedtime' : st.stale ? 'Calendar out of date: download it again' : `Calendar file from ${fmtDate(st.at.slice(0, 10))}`; }],
+    ['shoes', 'Shoes', 'shoe', () => { const live = app.shoeStatusFor().filter((x) => !x.shoe.retiredOn); const d = live.find((x) => x.shoe.isDefault) || live[0]; return d ? `${d.shoe.name}: ${U.d(d.km, 0)}${d.level !== 'ok' ? ' · time for new ones soon' : ''}` : 'Track running shoe mileage'; }],
     ['health', 'Health & check-in', 'heart', (p) => { const g = (p.guardrails || []).filter((x) => x.active !== false).length, m = (p.medications || []).length; return g || m ? `${g} condition${g === 1 ? '' : 's'} · ${m} medicine${m === 1 ? '' : 's'} · your check-in` : 'Conditions, injuries, medicines, daily check-in'; }],
+    ['report', 'Report for your doctor or physio', 'file', () => 'Check-ins, pain, training, sleep: print or PDF'],
     ['food', 'Food', 'food', () => 'Diet, cuisines, targets'],
     ['shop', 'Region & stores', 'cart', (p) => `${REGIONS[regionOf(p)]?.label} · ${myStores(p).map((x) => x.label).join(', ')}`],
     ['location', 'Place & weather', 'pin', (p) => p.location?.name || 'Not set'],
@@ -43,7 +51,7 @@ const GROUPS = [
     ['privacy', 'Privacy & permissions', 'lock', () => `${SERVICES.filter((x) => allowed(x.id)).length} of ${SERVICES.length} outside services on`],
   ]],
   ['App', [
-    ['legal', 'Appearance, install & about', 'info', () => 'Theme, home screen, disclaimer'],
+    ['legal', 'Appearance, language & about', 'info', () => `Theme, ${i18n.label()}, home screen, disclaimer`],
   ]],
 ];
 const ITEMS = Object.fromEntries(GROUPS.flatMap(([, list]) => list.map((x) => [x[0], x])));
@@ -92,7 +100,7 @@ function sectionBody(id, p, theme) {
     case 'ai': return aiSection();
     case 'about': return html`${secAbout(p)}<hr class="sep">${secGoals(p)}`;
     case 'training': return html`${weekCard()}<hr class="sep">${secTraining(p)}<hr class="sep">${secEquipment(p)}`;
-    case 'health': return secHealth(p);
+    case 'health': return html`${secHealth(p)}<p class="small muted" style="margin-top:10px">Seeing a doctor or physio? <a href="#/report">Print a summary</a> of your conditions, check-ins, training and sleep.</p>`;
     case 'food': return secFood(p);
     case 'shop': return secShop(p);
     case 'location': return secPlace(p);
@@ -101,8 +109,11 @@ function sectionBody(id, p, theme) {
     case 'data': return html`<div class="stack">${backupCard()}<hr class="sep">
       <button class="btn danger sm" data-act="wipe" type="button" style="justify-self:start">${icon('trash', 16)} Remove my profile and data from this device</button></div>`;
     case 'privacy': return privacyPanel();
+    case 'shoes': return shoesPanel();
+    case 'reminders': return remindersPanel();
     case 'legal': return html`<div class="stack">
       <div class="field"><span>Appearance</span>${seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme)}</div>
+      ${langField()}
       <div class="row wrap"><button class="btn ghost sm" data-act="regen" type="button">${icon('refresh', 16)} Rebuild plan</button></div>
       ${installCard()}<div class="small">${DISCLAIMER.map((x) => html`<p>${x}</p>`)}
       <p class="muted">Open Fitness Coach is open source (MIT). Data and services: Open-Meteo (CC BY 4.0), OpenStreetMap contributors (ODbL), OpenFreeMap, OSRM / FOSSGIS, BRouter, Open Food Facts (ODbL), MapLibre, ZXing, Lucide icons; AI by Anthropic, OpenAI or Google with your own key.</p>
@@ -124,7 +135,7 @@ export function render(params) {
   return html`
   <h1 style="margin:8px 0 6px">Settings</h1>
   ${GROUPS.map(([name, list]) => html`<div class="set-group">${name}</div>
-    <div class="card set-list">${list.map(([id, title, ic, fn]) => html`<a class="li set-row" href="#/settings?s=${id}">${icon(ic, 20)}<div class="grow"><div class="t">${title}</div><div class="s">${status(fn, p)}</div></div>${icon('right', 18)}</a>`)}</div>`)}
+    <div class="card set-list">${list.map(([id, title, ic, fn]) => html`<a class="li set-row" href="${id === 'report' ? '#/report' : `#/settings?s=${id}`}">${icon(ic, 20)}<div class="grow"><div class="t">${title}</div><div class="s">${status(fn, p)}</div></div>${icon('right', 18)}</a>`)}</div>`)}
   <div style="height:24px"></div>`;
 }
 
@@ -153,13 +164,18 @@ export function bind(root, params) {
   const onchangeProfile = root.onchange;
   root.onchange = async (e) => {
     const t = e.target;
+    if (await langChange(e)) return;
+    if (await remindersChange(e)) return;
     if (await aiChange(e)) return;
     if (await backupChange(e)) return;
     if (await privacyChange(e)) return;
     if (await guideChange(e)) return;
     return onchangeProfile?.(e);
   };
+  root.onsubmit = async (e) => { if (await shoesSubmit(e)) return; };
   root.onclick = async (e) => {
+    if (await shoesClick(e)) return;
+    if (await remindersClick(e)) return;
     if (await profileClick(e, root)) return;
     if (await guideClick(e)) return;
     if (await backupClick(e)) return;

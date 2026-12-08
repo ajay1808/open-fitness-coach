@@ -31,12 +31,12 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 
 | kind | where | what | main fields |
 |---|---|---|---|
-| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports`, `region` (`us`, `ca`, `uk`, `ie`, `eu`, `in`, `au`, `nz`, `sg`, `ae`, `other`), `stores` (store ids, main store first), `customStores` (`[{id, label, kind}]`), `storeFor` (`{foodId: storeId}`, where you chose to buy an item), `main` (main activity, see below), `checkIns`, `checkInsOff`, `checkInAdapt`, `glucoseUnit` (see below), `adaptiveKcal`, `insightsOff`, `insightsSnooze` |
+| `profile` | core | who you are and what you want | `sex`, `birthYear`, `heightCm`, `bodyGoal` (lose, recomp, maintain, gain), `units`, `startDate`, `focus` (`run`, `strength`), `schedule` (see below), `sessionMin`, `equipment`, `guardrails`, `medications`, `diet` (pattern, allergies, cuisines), `sports`, `region` (`us`, `ca`, `uk`, `ie`, `eu`, `in`, `au`, `nz`, `sg`, `ae`, `other`), `stores` (store ids, main store first), `customStores` (`[{id, label, kind}]`), `storeFor` (`{foodId: storeId}`, where you chose to buy an item), `main` (main activity, see below), `checkIns`, `checkInsOff`, `checkInAdapt`, `glucoseUnit` (see below), `adaptiveKcal`, `insightsOff`, `insightsSnooze`, `riskSnooze` (`{ family: date }`, an injury-risk alert you hid for 7 days), `reminders` (see below) |
 | `prefs` | core | app settings that sync | `aiBudgetUsd`, weather limits, `privacy` (which outside services you allowed: `weather`, `maps`, `food`, `voice`, and `decidedAt`) |
-| `race` | log | a race you're doing or considering | `name`, `date`, `distanceKm`, `priority` (A/B/C), `status`, `goalTimeSec`, `url`, `entry`, `notes` |
-| `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user), `sport` (activity id, for sport sessions), `hard` (counts as a hard day), `adapted` (see below) |
+| `race` | log | a race you're doing or considering | `name`, `date`, `distanceKm`, `priority` (A/B/C), `status` (considering, registered, done, skipped, tba), `goalTimeSec`, `startTime` (`HH:MM`), `runWalk` (`[runMinutes, walkSeconds]`, the run-walk plan picked in the race plan), `city`, `url`, `entry`, `notes` |
+| `plan` | log | one planned session | `date`, `type` (run, strength, mobility, sport, rest, event), `subtype` (easy, long, tempo, intervals…), `title`, `subtitle`, `targets`, `exercises`, `status` (planned, done, skipped, moved), `workoutId`, `phase`, `week`, `source` (engine, coach, user), `sport` (activity id, for sport sessions), `hard` (counts as a hard day), `raceId` (on race-day sessions), `adapted` (see below) |
 | `planmeta` | core | how the current plan was made | `generatedAt`, `from`, `reason`, `warnings`, `notes` (what the week shaper changed and why), `week` (`runDays`, `longRunDay`, `strengthDays`, `mobilityDays` as used), `phases` (week, phase, long-run km) |
-| `workout` | log | what you actually did | `type`, `title`, `durationMin`, `rpe`, `run` (`distKm`, `timeSec`), `sets`, `hr` (`avg`, `max`), `ascentM`, `kcal`, `routeId`, `track` (simplified GPS line), `device`, `source` (manual, file, intervals.icu, claude-code), `planId`, `notes` |
+| `workout` | log | what you actually did | `type`, `title`, `durationMin`, `rpe`, `run` (`distKm`, `timeSec`), `sets`, `hr` (`avg`, `max`), `ascentM`, `kcal`, `routeId`, `track` (simplified GPS line), `device`, `source` (manual, file, intervals.icu, claude-code), `planId`, `shoeId` (runs: the pair worn; missing means the default pair on that date), `notes` |
 | `meal` | log | something you ate | `time`, `slot` (breakfast, lunch, dinner, snack), `text`, `items` (`name`, `servings`, `kcal`, `protein`, `carbs`, `fat`, `fiber`, `foodId`), `totals`, `source` |
 | `metric` | log | a day's body and recovery numbers (the date is the day you woke up) | `weightKg`, `sleepH`, `bedtime` and `wakeTime` (`HH:MM`), `sleepQ` (sleep quality 1–5), `sleepScore`, `restingHr`, `hrv`, `deviceRecovery` (a device's own recovery or readiness score), `steps`, `energy` (1–5), `soreness`, `ill` and `illType` (`head` for above-the-neck symptoms, `body`), `waterL`, check-in answers keyed by item (e.g. `knee` pain 0–10, `wound`, `bp`, `glucose` in mg/dL), `adaptOff` (keep the original plan today), `note`, `deviceFields` (which fields came from a device; a field you change by hand leaves this list) |
 | `event` | log | life event the plan works around | `title`, `type` (travel, ski, hike, party, illness, injury, busy, other), `start`, `end`, `status` |
@@ -44,6 +44,7 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 | `food` | core | your own foods (from labels or barcodes) | `foodId`, `name`, `brand`, `serving`, nutrients per serving, `contains`, `barcode` |
 | `pantry` | core | what's in your kitchen | `foodId`, `status` (have, low, out) |
 | `storeitem` | core | store availability you reported | `itemId`, `availability` (out) |
+| `shoe` | core | a pair of running shoes | `name`, `since` (first day worn), `startKm` (distance already on them), `limitKm` (when to replace; default 650), `isDefault`, `retiredOn` (runs before this date still count toward the pair) |
 | `route` | core | saved running route | `name`, `coords` ([lon, lat] pairs), `distanceKm`, `ascentM`, `tags` (flat, lit, shade, waterfront, treadmill…) |
 | `review` | log | weekly review written by the AI coach | `text`, `costUsd` |
 | `coachnote` | log | a note from the AI coach or Claude Code | `text`, `source` |
@@ -76,6 +77,16 @@ Not synced, kept only on the device: AI keys (`aiKeys`, one per company), the Gi
 - `schedule.longRunPref`: the weekday your long run actually happens (learned or set). In auto mode it's used when that day is free.
 - `insightsOff`: ids of findings you dismissed for good. `insightsSnooze`: `{ family: date }`, findings of that kind stay hidden for 28 days.
 - `adaptiveKcal`: `true` to set the calorie target from your learned expenditure. Your own calorie range is kept in `targetsKcalBefore` while it's on, used until there's enough data, and restored when you turn it off.
+
+### Reminders
+
+`reminders` on the profile holds what goes into the calendar file (Settings → Reminders); each part has an `on` switch:
+
+- `sessions`: `weekday` and `weekend` times (`HH:MM`), `before` (alert minutes: 0, 10, 15, 30, 60 or 120), `weeks` (2, 4 or 8 ahead), `mobility` (include the short posture and mobility sessions).
+- `races`: registered races and A races, at `startTime` (07:00 if not set), with alerts the evening before and 3 hours before.
+- `checkin`: `time`, daily. `weighIn`: `day` (0 = Sunday) and `time`, weekly. `bedtime`: `time` to start winding down, daily.
+
+The file is iCalendar (RFC 5545) with floating local times, so 7:00 stays 7:00 wherever the phone is. Event UIDs are stable (`<plan id>@open-fitness-coach`, `checkin@open-fitness-coach`…), so importing a newer file updates events in calendars that support it. On the device only: `calendar` (`at`, `until`, when the last file was downloaded and the last session it holds), `badge` (the app icon badge is on), and the language (`ofc.lang` in localStorage).
 
 ### On the device (app only)
 

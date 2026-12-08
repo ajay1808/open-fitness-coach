@@ -2,6 +2,7 @@
 // have), then a personal step-by-step guide with the actions inline: links that open the right
 // page, a paste-and-connect box for intervals.icu, the file importer. Steps tick themselves off
 // when the app can tell they're done (connected, key saved), or the user ticks them.
+import { LOCALE } from '../lib/dates.js';
 import * as store from '../store.js';
 import * as ai from '../ai.js';
 import * as sync from '../sync.js';
@@ -85,7 +86,7 @@ function summary(a) {
 function actHtml(act, done) {
   if (act === 'icu') {
     const c = icuConfig();
-    if (c?.key) return html`<div class="gact"><div class="row wrap"><span class="pill good">${icon('check', 14)} Connected${c.name ? `: ${c.name}` : ''}</span><span class="small muted">${c.lastSync ? `Last sync ${new Date(c.lastSync).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'}</span></div>
+    if (c?.key) return html`<div class="gact"><div class="row wrap"><span class="pill good">${icon('check', 14)} Connected${c.name ? `: ${c.name}` : ''}</span><span class="small muted">${c.lastSync ? `Last sync ${new Date(c.lastSync).toLocaleString(LOCALE, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'}</span></div>
       <div class="row wrap"><button class="btn sm" data-dg="icu-sync" type="button">${icon('refresh', 16)} Sync now</button><button class="btn sm ghost" data-dg="icu-back" type="button">Re-import 12 weeks</button><button class="btn sm ghost" data-dg="icu-off" type="button">Disconnect</button></div></div>`;
     return html`<div class="gact"><input id="icu-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="intervals.icu API key" aria-label="intervals.icu API key" style="width:100%">
       <div class="row wrap"><button class="btn sm" data-dg="paste" type="button">${icon('copy', 16)} Paste</button><button class="btn sm teal" data-dg="icu-connect" type="button">${icon('check', 16)} Connect</button></div>

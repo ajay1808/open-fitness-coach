@@ -145,6 +145,24 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
   return { meals: out, totals: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, round(v, 1)])) };
 }
 
+// What you can cook from your pantry: meals that fit your diet, ranked by how many of their
+// ingredients you have (in stock or running low). Cooking oil, salt and spices are assumed.
+// slot: only meals for that slot. Returns [{ meal, have, missing, macros }].
+const STAPLES = new Set(['olive-oil']);
+export function pantryMatches({ diet, pantry = {}, foods = FOOD_BY_ID, slot = null, limit = 8 }) {
+  const ok = (id) => pantry[id] === 'have' || pantry[id] === 'low' || STAPLES.has(id);
+  return allowedMeals(diet, foods)
+    .filter((m) => !slot || m.slots.includes(slot))
+    .map((m) => {
+      const have = m.items.filter(([id]) => ok(id)).map(([id]) => id);
+      const missing = m.items.filter(([id]) => !ok(id)).map(([id]) => id);
+      return { meal: m, have, missing, share: have.length / m.items.length, macros: mealMacros(m, foods) };
+    })
+    .filter((x) => x.have.filter((id) => !STAPLES.has(id)).length >= 1 && x.missing.length <= 2)
+    .sort((a, b) => a.missing.length - b.missing.length || b.share - a.share || (b.meal.pref || 0) - (a.meal.pref || 0) || b.macros.protein - a.macros.protein)
+    .slice(0, limit);
+}
+
 // Suggestions to close today's gaps, ranked.
 // Share of a meal's ingredients you have: in stock 1, running low 0.7, not tracked 0.4, out 0.
 const AVAIL = { have: 1, low: 0.7, out: 0 };

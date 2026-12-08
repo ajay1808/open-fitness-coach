@@ -354,17 +354,19 @@ export function handleMealClick(e) {
 
 // A planned or suggested meal. Tap it to see each ingredient and how much of it, scaled to the
 // portion the plan picked. x: { templateId | id, title, slot?, scale?, macros, prep?, missing? }.
-export function mealIdea(x, { lib = app.library(), pantry = app.pantryStatusMap() } = {}) {
+export function mealIdea(x, { lib = app.library(), pantry = app.pantryStatusMap(), extra = '' } = {}) {
   const id = x.templateId || x.id;
   const parts = ingredients(MEAL_BY_ID[id], x.scale || 1, lib);
   const mc = x.macros || {};
   const facts = [x.slot, `${round(mc.kcal)} kcal`, `${round(mc.protein)} g P`, `${round(mc.fiber, 1)} g fib`, mc.probiotic ? 'probiotic' : '', x.prep ? `${x.prep} min` : ''].filter(Boolean).join(' · ');
   const stock = { have: ['have', 'In stock'], low: ['low', 'Running low'], out: ['out', 'Out'] };
   return html`<details class="idea">
-    <summary class="li"><span class="chev" aria-hidden="true">${icon('right', 16)}</span><div class="grow"><div class="t">${x.title}</div><div class="s">${facts}</div>${x.missing?.length ? html`<div class="s" style="color:var(--warn)">Out of: ${x.missing.join(', ')}</div>` : ''}</div>
+    <summary class="li"><span class="chev" aria-hidden="true">${icon('right', 16)}</span><div class="grow"><div class="t">${x.title}</div><div class="s">${facts}</div>${x.missing?.length ? html`<div class="s" style="color:var(--warn)">${x.missingLabel || 'Out of'}: ${x.missing.join(', ')}</div>` : ''}</div>
       <button class="btn sm" data-act="log-tpl" data-tpl="${id}" data-slot="${x.slot || x.slots?.[0] || 'snack'}" data-scale="${x.scale || 1}" type="button">Log</button></summary>
     ${parts.length ? html`<ul class="ingr" aria-label="Ingredients for ${x.title}">${parts.map((i) => { const st = stock[pantry[i.id]]; return html`<li><span class="q num">${i.amount}</span><span class="grow">${i.name}${i.mine ? html` <span class="small muted">(yours)</span>` : ''}${st ? html` <span class="dot-${st[0]}" title="${st[1]}" aria-label="${st[1]}"></span>` : ''}</span><span class="small muted num">${i.kcal} kcal · ${round(i.protein)} g P</span></li>`; })}</ul>
       <p class="small muted" style="margin:0 0 10px 28px">${x.scale && x.scale !== 1 ? `Amounts are for the ${x.scale}× portion. ` : ''}Weigh once with a kitchen scale and you’ll eyeball it after.</p>` : ''}
+    ${MEAL_BY_ID[id]?.steps?.length ? html`<div class="steps"><b class="small">How to make it</b><ol class="small">${MEAL_BY_ID[id].steps.map((t) => html`<li>${t}</li>`)}</ol></div>` : ''}
+    ${extra}
   </details>`;
 }
 

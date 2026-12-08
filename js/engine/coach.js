@@ -179,8 +179,8 @@ export function weeklyReview({ end, days: span = 7, meals, workouts, metrics, pl
     const t = perWeek < -1 ? 'warning' : perWeek <= -0.1 ? 'praise' : perWeek < 0.25 ? 'nudge' : 'warning';
     msgs.push({ tone: t, text: `Weight trend ${perWeek > 0 ? '+' : ''}${perWeek} kg/week. ${perWeek < -1 ? 'Too fast: you’ll lose muscle and run worse. Eat a bit more.' : perWeek <= -0.1 ? 'Right in the recomposition zone.' : perWeek < 0.25 ? 'Flat: fine if your waist is shrinking, otherwise trim ~150 kcal/day.' : 'Trending up: check weekends and liquid calories.'}` });
   } else msgs.push({ tone: 'nudge', text: 'Weigh in 3+ mornings a week (after the bathroom, before food) to see a real trend, not daily noise.' });
-  if (waist.length >= 2) { const d = round(waist.at(-1).waistCm - waist[0].waistCm, 1); msgs.push({ tone: d < 0 ? 'praise' : 'nudge', text: `Waist ${d > 0 ? '+' : ''}${d} cm since ${waist[0].date}. Waist at the navel is the best love-handle tracker.` }); }
-  else msgs.push({ tone: 'nudge', text: 'Measure your waist at the navel once a week: it tracks love-handle fat better than the scale.' });
+  if (waist.length >= 2) { const d = round(waist.at(-1).waistCm - waist[0].waistCm, 1); msgs.push({ tone: d < 0 ? 'praise' : 'nudge', text: `Waist ${d > 0 ? '+' : ''}${d} cm since ${waist[0].date}. Waist at the navel tracks belly fat better than the scale does.` }); }
+  else msgs.push({ tone: 'nudge', text: 'Measure your waist at the navel once a week: it tracks belly fat better than the scale does.' });
   if (race) {
     const weeks = Math.ceil(diffDays(end, race.date) / 7);
     msgs.push({ tone: 'info', text: `${race.name}: ${weeks} week${weeks === 1 ? '' : 's'} to go.${vdotNow ? '' : ' Log a run with distance and time so I can project a finish time.'}` });

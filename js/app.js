@@ -19,6 +19,8 @@ import { adaptDay, easeNext } from './engine/adapt.js';
 import { recoveryScore, recoveryTrend, sleepStats, hoursBetween } from './engine/recovery.js';
 import { fitnessSeries, acwr } from './engine/load.js';
 import { weekLimits } from './engine/week.js';
+import { injuryRisk, shoeStatus, shoeOf, defaultShoe } from './engine/risk.js';
+import { reportCard, streaks } from './engine/weekcard.js';
 
 export const profile = () => store.get('profile');
 export const prefs = () => store.prefs();
@@ -147,7 +149,8 @@ export function guessSlot(time = hhmm()) {
 }
 
 export async function logWorkout(w) {
-  const rec = await store.put({ kind: 'workout', date: today(), ...w });
+  const shoe = (w.type === 'run' || w.type === 'race') && !w.shoeId ? defaultShoe(shoes()) : null;
+  const rec = await store.put({ kind: 'workout', date: today(), ...(shoe ? { shoeId: shoe.id } : {}), ...w });
   const planned = planFor(rec.date).find((s) => s.type === rec.type || (s.type === 'race' && rec.type === 'run'));
   if (planned && planned.status !== 'done') await store.put({ ...planned, status: 'done', workoutId: rec.id });
   return rec;
@@ -171,6 +174,50 @@ export function readinessFor(date = today()) {
 
 // ---------- recovery, sleep and training load ----------
 const sleepNeed = (date) => targetsFor(date).sleepH?.[0] || 7.5;
+
+// ---------- weekly report card and streaks ----------
+// start: a Monday; the week runs to Sunday, or to today for the current week.
+export function reportCardFor(start = addDays(mondayOf(today()), -7)) {
+  const t = today();
+  const end = addDays(start, 6) < t ? addDays(start, 6) : t;
+  const since = profile()?.startDate || null;
+  if (since && end < since) return null;
+  return reportCard({ start, end, today: t, meals: store.between('meal', start, end), workouts: store.between('workout', start, end), metrics: store.between('metric', start, end), plan: store.between('plan', start, end), targetsFor, need: sleepNeed(end), since });
+}
+export function streaksFor() {
+  const t = today(), from = addDays(t, -400);
+  return streaks({ meals: store.between('meal', from, t), metrics: store.between('metric', from, t), workouts: store.between('workout', from, t), plan: store.between('plan', from, t), today: t });
+}
+
+// ---------- shoes and injury-risk checks ----------
+export const shoes = () => store.all('shoe').sort((a, b) => (a.retiredOn ? 1 : 0) - (b.retiredOn ? 1 : 0) || (b.since || '').localeCompare(a.since || ''));
+const runKmLast4 = (date) => store.between('workout', addDays(date, -27), date).filter((w) => w.type === 'run' || w.type === 'race').reduce((a, w) => a + (Number(w.run?.distKm) || 0), 0) / 4;
+export function shoeStatusFor(date = today()) { return shoeStatus(shoes(), workouts(), { today: date, weeklyKm: runKmLast4(date), raceDate: goalRace()?.date }); }
+// Before changing which pair is the default (or retiring one), pin every run to the pair it counts
+// toward now, so its history doesn't move to the new pair.
+export async function pinShoes() {
+  const all = shoes();
+  const puts = workouts().filter((w) => !w.shoeId && (w.type === 'run' || w.type === 'race') && w.run?.distKm).map((w) => ({ w, s: shoeOf(w, all) })).filter((x) => x.s).map(({ w, s }) => ({ ...w, shoeId: s.id }));
+  if (puts.length) await store.putMany(puts, { silent: true });
+}
+export async function saveShoe(s) {
+  await pinShoes();
+  const rec = await store.put({ kind: 'shoe', since: today(), ...s, id: s.id || `shoe-${Date.now().toString(36)}` });
+  if (rec.isDefault) for (const o of shoes().filter((x) => x.id !== rec.id && x.isDefault)) await store.put({ ...o, isDefault: false });
+  return rec;
+}
+const riskFamily = (id) => id.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+export function riskFor(date = today()) {
+  const pain = checkInItems(date).filter((i) => i.type === 'scale' && /pain/i.test(i.label || '')).map((i) => ({ key: i.key, label: i.label }));
+  const snooze = profile()?.riskSnooze || {};
+  return injuryRisk({ workouts: store.between('workout', addDays(date, -60), date), metrics: store.between('metric', addDays(date, -10), date), pain, today: date, need: sleepNeed(date), shoes: shoes() })
+    .filter((x) => !(snooze[riskFamily(x.id)] && diffDays(snooze[riskFamily(x.id)], date) < 7));
+}
+export async function snoozeRisk(id) {
+  const p = profile();
+  const keep = Object.fromEntries(Object.entries(p.riskSnooze || {}).filter(([, d]) => diffDays(d, today()) < 14));
+  return store.put({ ...p, riskSnooze: { ...keep, [riskFamily(id)]: today() } });
+}
 function recoveryInputs(date, days = 35) {
   const metrics = Object.fromEntries(store.between('metric', addDays(date, -days), date).map((m) => [m.date, m]));
   return { date, metrics, workouts: store.between('workout', addDays(date, -days), date), need: sleepNeed(date) };

@@ -1,7 +1,7 @@
 // Run-weather briefing cards (Open-Meteo): what to wear, pace adjustment, safety, wind and route.
 import * as store from '../store.js';
 import * as app from '../app.js';
-import { today } from '../lib/dates.js';
+import { today, LOCALE } from '../lib/dates.js';
 import { fetchWeather, briefing, fmtTemp, fmtWind, compass } from '../engine/weather.js';
 import { fmtPace } from '../engine/paces.js';
 import { html, raw, icon, U, $$ } from '../ui.js';
@@ -49,8 +49,8 @@ export function getBriefing(data, { date, hour, session }) {
   return briefing(data, { date, hour, session, routes: store.all('route'), prefs: { treadmillBelowF: p.weatherPrefs?.treadmillBelowF, treadmillAboveF: p.weatherPrefs?.treadmillAboveF }, paces: app.paces() });
 }
 
-const hourLabel = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' });
-const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '');
+const hourLabel = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(LOCALE, { hour: 'numeric' });
+const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }) : '');
 
 export function renderBrief(data, { date, hour, session }) {
   const b = getBriefing(data, { date, hour, session });

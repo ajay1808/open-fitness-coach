@@ -46,9 +46,9 @@ const thread = () => store.getMeta('chat', []);
 const saveThread = (t) => store.setMeta('chat', t.slice(-60));
 
 function bubble(m) {
-  if (m.role === 'user') return html`<div class="bubble me">${m.text}</div>`;
+  if (m.role === 'user') return html`<div class="bubble me" translate="no">${m.text}</div>`;
   if (m.role === 'tool') return html`<div class="bubble tool">${icon(m.error ? 'alert' : m.member ? 'sparkles' : 'check', 14)} ${m.text}</div>`;
-  return html`<div class="bubble ai">${m.text}${m.cost != null ? html`<div class="small muted" style="margin-top:6px">${usd(m.cost)}${m.model ? ` · ${m.model.replace('claude-', '').replace(/-/g, ' ')}` : ''}</div>` : ''}</div>`;
+  return html`<div class="bubble ai"><span translate="no">${m.text}</span>${m.cost != null ? html`<div class="small muted" style="margin-top:6px">${usd(m.cost)}${m.model ? ` · ${m.model.replace('claude-', '').replace(/-/g, ' ')}` : ''}</div>` : ''}</div>`;
 }
 
 function spendLine() {
@@ -96,6 +96,8 @@ export function bind(root) {
   const chat = $('#chat', root), form = $('#composer', root);
   if (!form) return;
   const ta = form.q;
+  const draft = sessionStorage.getItem('ofc.coachDraft'); // e.g. from Food → Cook from your pantry
+  if (draft) { sessionStorage.removeItem('ofc.coachDraft'); ta.value = draft; requestAnimationFrame(() => { ta.focus(); ta.style.height = `${Math.min(160, ta.scrollHeight)}px`; }); }
   const grow = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(160, ta.scrollHeight)}px`; };
   ta.oninput = grow;
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };

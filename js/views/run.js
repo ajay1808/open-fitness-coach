@@ -2,7 +2,7 @@
 // on OpenStreetMap (MapLibre + OpenFreeMap tiles, OSRM/BRouter routing, Open-Meteo elevation).
 import * as store from '../store.js';
 import * as app from '../app.js';
-import { today, addDays, relDay, range } from '../lib/dates.js';
+import { today, addDays, relDay, range, LOCALE } from '../lib/dates.js';
 import { fetchWeather, fmtTemp, compass, wmoText, rankRoutes } from '../engine/weather.js';
 import { route, generateRoute, elevationGain, simplify, bearing, destination, lineLength, gpxFor, haversine } from '../engine/routing.js';
 import { html, icon, U, round, sheet, toast, busy, $, $$, loadScript, loadCss, download, seg, bindSegs, segVal, confirmSheet, formData } from '../ui.js';
@@ -66,7 +66,7 @@ function drawHours(root) {
   const u = U.units();
   const hours = st.data.hours.filter((h) => h.date === st.date && h.hour >= 5 && h.hour <= 22);
   $('#hours', root).innerHTML = String(html`${hours.map((h) => html`<button class="hcell ${h.hour === st.hour ? 'sel' : ''}" data-hour="${h.hour}" type="button" aria-label="${h.hour}:00 ${wmoText(h.code)}">
-    <span class="muted">${new Date(2000, 0, 1, h.hour).toLocaleTimeString(undefined, { hour: 'numeric' })}</span><span class="t">${fmtTemp(h.feels, u).replace(/°[CF]/, '°')}</span>
+    <span class="muted">${new Date(2000, 0, 1, h.hour).toLocaleTimeString(LOCALE, { hour: 'numeric' })}</span><span class="t">${fmtTemp(h.feels, u).replace(/°[CF]/, '°')}</span>
     <span class="muted">${h.pop >= 20 ? `${h.pop}%` : wmoText(h.code).split(' ')[0]}</span><span class="muted">${Math.round(u === 'imperial' ? h.wind / 1.609 : h.wind)}${compass(h.dir)}</span></button>`)}`);
   $('#hours', root).querySelector('.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -82,8 +82,8 @@ function drawSaved(root) {
   if (!routes.length) { el.innerHTML = String(html`<div class="card flat small muted">Saved routes appear here, ranked for the selected hour: lit after dark, sheltered in wind, no icy boardwalks.</div>`); return; }
   const h = st.data?.hours.find((x) => x.date === st.date && x.hour === st.hour);
   const all = h ? rankRoutes(routes, h) : routes.map((r) => ({ route: r, pros: [], cons: [], score: 0 }));
-  el.innerHTML = String(html`<div class="card"><b>Saved routes</b>${h ? html`<span class="small muted"> · ranked for ${new Date(2000, 0, 1, st.hour).toLocaleTimeString(undefined, { hour: 'numeric' })}</span>` : ''}<div class="list">${all.map(({ route: r, pros, cons }, i) => html`
-    <div class="li"><span class="pill ${i === 0 && h ? 'good' : ''} num">${i + 1}</span><div class="grow"><div class="t">${r.name}</div><div class="s">${r.distanceKm ? U.d(r.distanceKm) : 'indoor'}${r.ascentM ? ` · ${U.imperial() ? `${Math.round(r.ascentM * 3.281)} ft` : `${r.ascentM} m`} climb` : ''}${(r.tags || []).length ? ` · ${r.tags.join(', ')}` : ''}</div>${pros?.length || cons?.length ? html`<div class="s">At ${new Date(2000, 0, 1, st.hour).toLocaleTimeString(undefined, { hour: 'numeric' })}: ${pros?.length ? html`<span style="color:var(--good)">${pros.join(', ')}</span>` : ''}${pros?.length && cons?.length ? ' · ' : ''}${cons?.length ? html`<span style="color:var(--warn)">${cons.join(', ')}</span>` : ''}</div>` : ''}</div>
+  el.innerHTML = String(html`<div class="card"><b>Saved routes</b>${h ? html`<span class="small muted"> · ranked for ${new Date(2000, 0, 1, st.hour).toLocaleTimeString(LOCALE, { hour: 'numeric' })}</span>` : ''}<div class="list">${all.map(({ route: r, pros, cons }, i) => html`
+    <div class="li"><span class="pill ${i === 0 && h ? 'good' : ''} num">${i + 1}</span><div class="grow"><div class="t">${r.name}</div><div class="s">${r.distanceKm ? U.d(r.distanceKm) : 'indoor'}${r.ascentM ? ` · ${U.imperial() ? `${Math.round(r.ascentM * 3.281)} ft` : `${r.ascentM} m`} climb` : ''}${(r.tags || []).length ? ` · ${r.tags.join(', ')}` : ''}</div>${pros?.length || cons?.length ? html`<div class="s">At ${new Date(2000, 0, 1, st.hour).toLocaleTimeString(LOCALE, { hour: 'numeric' })}: ${pros?.length ? html`<span style="color:var(--good)">${pros.join(', ')}</span>` : ''}${pros?.length && cons?.length ? ' · ' : ''}${cons?.length ? html`<span style="color:var(--warn)">${cons.join(', ')}</span>` : ''}</div>` : ''}</div>
       ${r.coords?.length ? html`<button class="icon-btn" data-show="${r.id}" type="button" aria-label="Show ${r.name}">${icon('route', 18)}</button>` : ''}
       <button class="icon-btn" data-del-route="${r.id}" type="button" aria-label="Delete ${r.name}">${icon('trash', 18)}</button></div>`)}</div></div>`);
 }

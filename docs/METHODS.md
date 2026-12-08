@@ -84,6 +84,40 @@ Each finding shows its evidence. A change is applied only when you tap it, and t
 - **Readiness** from your morning check-in: sleep, energy, soreness, pain scores and guardrail checks. With device data, resting heart rate 6+ bpm above your 3-week median or HRV below 80% of it turns the day amber. Red flags (pain that changes how you move, wound redness or drainage, chest pain, fainting) say stop and see a clinician.
 - **Weekly review:** sessions done vs planned, long run, average calories, protein and fiber vs targets, weight trend. Praise what worked, name what didn't, end with the next concrete step.
 
+## Race day (`raceday.js`, `flows/raceplan.js`)
+
+- **Projection:** race time from your current VDOT (Daniels), plus up to 12% (half) or 15% (marathon) while your longest recent run is short of about 16 km (half) or 30 km (marathon): fitness alone overestimates what you can hold over a distance you haven't built up to.
+- **Target:** your goal time, checked against the projection. A goal more than 3% faster than the projection becomes a stretch goal, and the splits are planned at the projection, so the plan never asks for a pace your training doesn't support.
+- **Pacing:** a controlled start (the first 1 km of a 5K up to the first 5 km of a marathon, 1–3% slower), then the rest set so the total still matches the target. Splits per km or mile, with a printable pace band. Run-walk options (for example run 4 min / walk 60 s) with the running pace each needs.
+- **Fueling:** carbohydrate per hour by race length: none under 60 minutes, 20–30 g up to 90 minutes, 30–60 g up to 2.5 hours, 60–90 g beyond (Thomas 2016; Jeukendrup 2014), in ~25 g servings starting at 30–40 minutes and stopping 15 minutes before the end. Fluid to thirst, about 400–800 ml an hour (600–900 when hot), never enough to gain weight (Sawka 2007). Sodium 300–600 mg an hour from 2 hours or in heat. Carb-loading (8–10 g/kg a day for 36–48 h) only for races of 90 minutes or more. Caffeine up to 3 mg/kg for regular coffee drinkers (Guest 2021), left out with a reason for pregnancy, high blood pressure, AFib, heart disease and POTS. Pre-race meals and race fuels are filtered by your diet and allergies.
+- **Weather:** in the last 6 days before the race, the pace is slowed for the forecast heat and humidity (same model as the run briefing).
+
+## Injury risk and shoes (`risk.js`)
+
+None of these predicts an injury; each flags a moment to be careful, says why and what to do.
+
+- **Single-run spike (can be a warning):** a run in the last week more than 10% and at least 1 km past your longest of the previous 30 days. Over 30% is a warning, otherwise a caution. In a cohort of 5,205 runners, single sessions more than 10% past the 30-day longest carried higher overuse-injury rates, while week-to-week changes did not (Frandsen 2025).
+- **Cautions only** (weaker or mixed evidence): weekly running distance more than 30% and 5 km above the average of the previous weeks; acute:chronic training load above 1.5 (Gabbett 2016); 8 or more training days in a row; under your sleep need minus 1.25 h a night during a heavy week (Milewski 2014).
+- **Pain:** a check-in pain item at 3/10 or more on 3 of the last check-ins is a caution, and a warning when it's rising or reaches 5/10.
+- **Shoes:** runs count toward the pair picked when logged, else toward the default pair worn on that date (retired pairs keep their history). Warnings at 85% and 100% of the pair's limit (default 650 km, a rule of thumb from the usual 500–800 km), and when the pair will pass its limit before a race in the next 10 weeks at your current weekly distance.
+
+## Report card and streaks (`weekcard.js`)
+
+- **Grades:** each area that has data gets 0–100 points: training (sessions done vs planned, with a penalty when the long run is missed; weight 0.4), food (days on target for protein, calories and fiber, needs 3 logged days; 0.3), sleep (average against your need and short nights, needs 3 nights; 0.2), logging (food and check-in days; 0.1). The overall grade is the weighted mean, A at 93 and above down to F under 50. It names the best area and, as the focus for next week, the weakest, with one concrete step.
+- **Streaks:** food logging and check-ins count days, with one free day allowed in any 7; training counts full weeks with at least 80% of planned sessions done. Planned rest never breaks a streak.
+
+## Reminders (`reminders.js`)
+
+The app writes an iCalendar file (RFC 5545): planned sessions with a description and an alert, registered and A races with alerts the evening before and 3 hours before the start, and repeating events for the daily check-in, a weekly weigh-in and a nightly wind-down. The suggested wind-down time is your usual wake time minus your sleep need minus 30 minutes to fall asleep. Times are floating (no time zone). The badge on the installed app's icon counts today's open sessions plus the check-in.
+
+## Clinician report (`views/report.js`)
+
+Built only from what was logged: active conditions and the movements the plan leaves out, medicines, check-in items (scale items get count, mean, maximum, days at 4/10 or more, and first-half vs second-half means, plus a daily chart), adapted sessions and illness days, weekly training (sessions, minutes, running distance, longest run, average RPE), sleep and recovery averages, weight trend and average intake. It says on the page that the data is self-reported and not a medical record.
+
+## Languages (`i18n.js`)
+
+The code writes English. After each render, text nodes and `placeholder`, `title` and `aria-label` attributes are swapped for the chosen language from a dictionary of exact strings, then patterns for text with numbers. Anything missing stays English. Text people type is never translated (`translate="no"`). Dates and times use the language's own formats through `Intl`. When a language other than English is picked, every AI request asks for replies in it.
+
 ## References
 
 - Daniels J. *Daniels' Running Formula*, 4th ed. Human Kinetics, 2021.
@@ -99,3 +133,9 @@ Each finding shows its evidence. A change is applied only when you tap it, and t
 - Hall KD, et al. Quantification of the effect of energy imbalance on bodyweight. *Lancet*. 2011;378:826-837.
 - Bizzini M, Dvorak J. FIFA 11+: an effective programme to prevent football injuries. *Br J Sports Med*. 2015;49:577-579.
 - U.S. Department of Agriculture and U.S. Department of Health and Human Services. *Dietary Guidelines for Americans, 2020–2025*.
+- Frandsen JSB, et al. How much running is too much? Identifying high-risk running sessions in a 5200-person cohort study. *Br J Sports Med*. 2025.
+- Thomas DT, Erdman KA, Burke LM. American College of Sports Medicine joint position statement: nutrition and athletic performance. *Med Sci Sports Exerc*. 2016;48(3):543-568.
+- Jeukendrup A. A step towards personalized sports nutrition: carbohydrate intake during exercise. *Sports Med*. 2014;44(Suppl 1):S25-S33.
+- Sawka MN, et al. American College of Sports Medicine position stand: exercise and fluid replacement. *Med Sci Sports Exerc*. 2007;39(2):377-390.
+- Guest NS, et al. International Society of Sports Nutrition position stand: caffeine and exercise performance. *J Int Soc Sports Nutr*. 2021;18:1.
+- Milewski MD, et al. Chronic lack of sleep is associated with increased sports injuries in adolescent athletes. *J Pediatr Orthop*. 2014;34(2):129-133.

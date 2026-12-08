@@ -172,12 +172,12 @@ export function generatePlan(ctx) {
       const base = { kind: 'plan', date, phase, week: wi + 1, source: 'engine', status: 'planned' };
 
       if (isRaceDay) {
-        push({ ...base, id: `plan-${date}-run`, type: 'race', title: race.name, subtitle: `${race.distanceKm} km · A race`, targets: { distKm: race.distanceKm },
-          notes: ['Start slower than goal pace for the first 3 km', 'Fuel: 30–60 g carbs per hour after the first 45 min', returning ? 'Run-walk from the start is a strategy, not a failure' : 'Negative split if you feel good after halfway'] });
+        push({ ...base, id: `plan-${date}-run`, type: 'race', raceId: race.id, title: race.name, subtitle: `${race.distanceKm} km · A race`, targets: { distKm: race.distanceKm },
+          notes: ['Your race plan has your pacing, splits and fueling', returning ? 'Run-walk from the start is a strategy, not a failure' : 'Start controlled; speed up after halfway if you feel good'] });
         return;
       }
       if (otherRace) {
-        push({ ...base, id: `plan-${date}-run`, type: 'race', title: otherRace.name, subtitle: `${otherRace.distanceKm} km · ${otherRace.priority || 'B'} race (training effort)`, targets: { distKm: otherRace.distanceKm },
+        push({ ...base, id: `plan-${date}-run`, type: 'race', raceId: otherRace.id, title: otherRace.name, subtitle: `${otherRace.distanceKm} km · ${otherRace.priority || 'B'} race (training effort)`, targets: { distKm: otherRace.distanceKm },
           notes: ['Treat as a hard training run, not an all-out effort, unless it is your A race'] });
         return;
       }

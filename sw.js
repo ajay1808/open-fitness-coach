@@ -1,7 +1,7 @@
 // Offline support: the app shell is precached; same-origin files are served stale-while-revalidate
 // so updates arrive on the next launch. API calls (weather, routing, Claude, GitHub) always go to the
 // network and are never cached here. Bump VERSION when releasing.
-const VERSION = 'ofc-2026-12-08-1703';
+const VERSION = 'ofc-2026-12-08-2147';
 const SHARE = 'ofc-share'; // files shared from other apps wait here until the app opens
 const SHELL = [
   './',
@@ -46,12 +46,16 @@ const SHELL = [
   'js/engine/patterns.js',
   'js/engine/plan.js',
   'js/engine/progression.js',
+  'js/engine/raceday.js',
   'js/engine/recovery.js',
+  'js/engine/reminders.js',
+  'js/engine/risk.js',
   'js/engine/routing.js',
   'js/engine/shopping.js',
   'js/engine/targets.js',
   'js/engine/weather.js',
   'js/engine/week.js',
+  'js/engine/weekcard.js',
   'js/flows/account-ui.js',
   'js/flows/ai-ui.js',
   'js/flows/backup-ui.js',
@@ -60,13 +64,20 @@ const SHELL = [
   'js/flows/devices.js',
   'js/flows/food.js',
   'js/flows/garmin.js',
+  'js/flows/gear.js',
   'js/flows/import-ui.js',
   'js/flows/insights.js',
   'js/flows/install.js',
+  'js/flows/lang-ui.js',
   'js/flows/privacy-ui.js',
+  'js/flows/raceplan.js',
+  'js/flows/reminders.js',
   'js/flows/train.js',
   'js/flows/weather.js',
   'js/flows/week-ui.js',
+  'js/flows/weekcard-ui.js',
+  'js/i18n.js',
+  'js/i18n/es.js',
   'js/lib/crypto.js',
   'js/lib/dates.js',
   'js/lib/fit.js',
@@ -87,6 +98,7 @@ const SHELL = [
   'js/views/profile-form.js',
   'js/views/progress.js',
   'js/views/races.js',
+  'js/views/report.js',
   'js/views/run.js',
   'js/views/settings.js',
   'js/views/shop.js',

@@ -3,11 +3,12 @@
 import * as store from '../store.js';
 import * as app from '../app.js';
 import * as ai from '../ai.js';
-import { today, fmtDate, diffDays, relDay, fmtDuration } from '../lib/dates.js';
+import { today, fmtDate, diffDays, relDay, fmtDuration, LOCALE } from '../lib/dates.js';
 import { RACE_PACKS } from '../data/races.js';
 import { predictTime } from '../engine/paces.js';
 import { html, icon, U, sheet, toast, busy, $, formData, confirmSheet, usd, round } from '../ui.js';
 import { safeUrl } from '../lib/html.js';
+import { racePlanSheet } from '../flows/raceplan.js';
 
 export const title = 'Races';
 const ENTRY = { open: ['good', 'Open'], lottery: ['warning', 'Lottery'], 'sold-out': ['bad', 'Sold out'], 'charity-only': ['bad', 'Charity / tour only'], closed: ['bad', 'Closed'], tba: ['', 'Opens later'] };
@@ -58,6 +59,7 @@ export function render() {
         <div class="grow"><b>${r.name}</b><div class="small muted">${fmtDate(r.date, 'full')} · ${distName(r.distanceKm)}${past ? '' : ` · ${diffDays(today(), r.date)} days`}${pred && !past ? html` · projected ${fmtDuration(pred)}` : ''}</div></div>
         <button class="icon-btn" data-edit="${r.id}" type="button" aria-label="Edit ${r.name}">${icon('edit', 18)}</button></div>
       <div class="row wrap" style="margin-top:8px;gap:6px">${STATUS.map(([k, l]) => html`<button class="chip ${r.status === k ? 'on' : ''}" data-status="${k}" data-id="${r.id}" type="button">${l}</button>`)}</div>
+      ${past || r.status === 'skipped' ? '' : html`<button class="btn sm teal" data-plan="${r.id}" type="button" style="margin-top:10px">${icon('flag', 16)} Race plan: pacing & fueling</button>`}
     </div>`;
   }) : html`<div class="card flat small muted">No races yet. Add one below: an A race is the goal the whole plan builds toward; B races are tune-ups run as hard workouts.</div>`}
 
@@ -68,7 +70,7 @@ export function render() {
   ${found ? html`<div style="margin-top:10px">${found.length ? found.map((r, i) => raceCard({ ...r, _i: i }, null)) : html`<div class="card flat small muted">No races found.</div>`}</div>` : ''}
 
   ${pack ? html`<div class="section"><h2>${pack.label}</h2><span class="small muted">researched ${fmtDate(pack.researched, 'md')}</span></div>
-  ${months.map((m) => html`<div class="small muted" style="font-weight:700;margin:14px 2px 6px">${new Date(`${m}-01T00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }).toUpperCase()}</div>${upcoming.filter((r) => r.date.startsWith(m)).map((r) => raceCard(r, pack))}`)}
+  ${months.map((m) => html`<div class="small muted" style="font-weight:700;margin:14px 2px 6px">${new Date(`${m}-01T00:00`).toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }).toUpperCase()}</div>${upcoming.filter((r) => r.date.startsWith(m)).map((r) => raceCard(r, pack))}`)}
   <div class="section"><h2>Qualifying standards</h2></div>
   <div class="card">${(pack.qualifiers || []).map((q) => html`<div class="li"><div class="grow"><div class="t">${q.race}</div><div class="s">${q.standard}${q.window ? ` · ${q.window}` : ''}</div>${q.note ? html`<div class="s">${q.note}</div>` : ''}</div>${safeUrl(q.url) ? html`<a class="icon-btn" href="${safeUrl(q.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${q.race} rules">${icon('external', 18)}</a>` : ''}</div>`)}
   <p class="small muted" style="margin-top:8px">Dates and entry rules change: always confirm on the official page before you register or book travel.</p></div>` : ''}`;
@@ -97,7 +99,8 @@ function addSheet(src) {
   }; } });
 }
 
-export function bind(root) {
+export function bind(root, params = {}) {
+  if (params.plan && store.get(params.plan)) { history.replaceState(null, '', '#/races'); racePlanSheet(params.plan); }
   root.onsubmit = async (e) => {
     if (e.target.id !== 'finder') return;
     e.preventDefault();
@@ -116,6 +119,8 @@ export function bind(root) {
       else { const r = found?.[Number(a.dataset.found)]; if (r) addSheet({ ...r, id: null }); }
       return;
     }
+    const pl = e.target.closest('[data-plan]');
+    if (pl) { racePlanSheet(pl.dataset.plan); return; }
     const ed = e.target.closest('[data-edit]');
     if (ed) { addSheet(store.get(ed.dataset.edit)); return; }
     const st = e.target.closest('[data-status]');

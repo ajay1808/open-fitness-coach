@@ -14,6 +14,7 @@ import { regionOf } from '../data/stores.js';
 import { mgdl, fromMgdl } from '../data/checkins.js';
 import { mainActivity, ACTIVITY_BY_ID } from '../data/activities.js';
 import { hoursBetween } from '../engine/recovery.js';
+import { shoeField } from './gear.js';
 
 const TYPE_LABEL = { run: 'Run', race: 'Race day', strength: 'Strength', sport: 'Sport', mobility: 'Mobility', event: 'Life event', rest: 'Recovery', cross: 'Cross-training' };
 const TYPE_ICON = { run: 'activity', race: 'trophy', strength: 'train', sport: 'ball', mobility: 'heart', event: 'calendar', rest: 'heart', cross: 'activity' };
@@ -45,7 +46,7 @@ export function sessionCard(s, { compact = false, showDate = false, weather = tr
       ${!compact && weather && outdoor ? briefSlot(s) : ''}
       ${s.status === 'done' || s.type === 'event' ? '' : html`<div class="row wrap" style="margin-top:12px">
         <button class="btn primary sm" data-act="log-session" data-id="${s.id}" type="button">${icon('check', 16)} Log it</button>
-        <button class="btn sm" data-act="open-session" data-id="${s.id}" type="button">Details</button>
+        ${s.type === 'race' && s.raceId ? html`<a class="btn sm teal" href="#/races?plan=${s.raceId}">${icon('flag', 16)} Race plan</a>` : html`<button class="btn sm" data-act="open-session" data-id="${s.id}" type="button">Details</button>`}
         <button class="btn ghost sm" data-act="skip-session" data-id="${s.id}" type="button">Skip / move</button></div>`}
     </div></article>`;
 }
@@ -114,6 +115,7 @@ export function logWorkoutSheet({ date = today(), session = null, type = null, t
     ${kind === 'run' || kind === 'walk' ? html`
       <div class="grid2"><label class="field">Distance (${U.dUnit()})<input name="dist" type="number" step="0.01" inputmode="decimal" value="${session?.targets?.distKm ? U.dOut(session.targets.distKm) : ''}"></label>
       <label class="field">Time (h:mm:ss or mm:ss)<input name="time" inputmode="numeric" placeholder="32:30"></label></div>
+      ${kind === 'run' ? shoeField() : ''}
       <label class="btn sm" style="justify-self:start">${icon('upload', 16)} Fill from a file (FIT, GPX, TCX)<input type="file" accept=".fit,.gpx,.tcx,.gz,application/gpx+xml,application/octet-stream" id="gpx" hidden></label>` : ''}
     ${kind === 'strength' && exercises.length ? html`<div class="stack">${strengthRows()}</div>` : ''}
     ${kind !== 'run' && kind !== 'walk' ? html`<label class="field">Duration (min)<input name="durationMin" data-t="num" type="number" inputmode="numeric" value="${session?.targets?.durationMin || ''}"></label>` : ''}
@@ -146,6 +148,7 @@ export function logWorkoutSheet({ date = today(), session = null, type = null, t
           if (!distKm && !timeSec) { toast('Add a distance or a time'); return; }
           rec.run = { distKm: distKm ? round(distKm, 2) : null, timeSec: timeSec || null };
           rec.durationMin = timeSec ? round(timeSec / 60) : null;
+          if (d.shoeId) rec.shoeId = d.shoeId;
           if (session?.type === 'race') rec.type = 'race';
           const imp = el._imported; // keep the file's heart rate, climb, device and track
           if (imp) Object.assign(rec, { id: imp.id, time: imp.time, hr: imp.hr, ascentM: imp.ascentM, kcal: imp.kcal, device: imp.device, source: imp.source, track: imp.track });

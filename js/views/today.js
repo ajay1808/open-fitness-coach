@@ -14,6 +14,8 @@ import { html, icon, ring, animateRings, msgList, round, U, toast } from '../ui.
 import { sessionCard, handleSessionClick, checkInSheet, restrictionsFor } from '../flows/train.js';
 import { quickBar, bindQuickBar, mealList, handleMealClick, logTemplate, mealIdea } from '../flows/food.js';
 import { insightCard, insightClick } from '../flows/insights.js';
+import { riskCard, riskClick } from '../flows/gear.js';
+import { mondayCard, cardClick, streakStrip } from '../flows/weekcard-ui.js';
 import { hydrateBriefs } from '../flows/weather.js';
 import { nextStep, md } from '../flows/device-guide.js';
 import { installCard, installClick, platform } from '../flows/install.js';
@@ -69,6 +71,7 @@ export function render() {
 
   ${readyCard(d, ready)}
   ${oneNudge()}
+  ${mondayCard()}
   ${d === today() ? learnedNudge() : ''}
   <div class="section"><h2>Training</h2><span class="spacer"></span><a class="btn ghost sm" href="#/train">Plan ${icon('right', 16)}</a></div>
   ${event ? html`<div class="bib event"><div class="band"></div><div class="inner"><div class="small muted">${icon('calendar', 16)} Life event</div><div class="title">${event.title}</div><div class="muted">${event.subtitle}</div>
@@ -90,6 +93,7 @@ export function render() {
   <div>${msgList(fb.messages)}${notes.map((n) => html`<div class="msg info">${icon('sparkles', 18)}<div>${n.text}</div></div>`)}</div>
 
   <div class="section"><h2>This week</h2></div>
+  ${streakStrip()}
   <div class="week-strip">${week.map((x) => {
     const ss = app.planFor(x).filter((s) => s.status !== 'moved');
     return html`<a class="day ${x === d ? 'today sel' : ''}" href="#/train?date=${x}" aria-label="${fmtDate(x)}: ${ss.map((s) => s.title).join(', ') || 'rest'}"><span>${DOW_SHORT[new Date(`${x}T00:00`).getDay()]}</span><span class="d">${Number(x.slice(8))}</span><span class="dots">${ss.slice(0, 3).map((s) => html`<i class="${s.type === 'race' ? 'run' : s.type} ${s.status === 'done' ? 'done' : ''}"></i>`)}</span></a>`;
@@ -155,8 +159,24 @@ function setupNudge() {
 
 // One setup card at a time, so Today stays about today: install (phones), then devices, then backups.
 function oneNudge() {
-  for (const f of [aiNudge, installNudge, setupNudge, backupNudge]) { const h = f(); if (String(h || '').trim()) return h; }
+  for (const f of [riskNudge, raceNudge, aiNudge, installNudge, setupNudge, backupNudge]) { const h = f(); if (String(h || '').trim()) return h; }
   return '';
+}
+
+// A serious injury-risk sign (single-run spike, pain that keeps coming back). Cautions stay on Progress.
+function riskNudge() {
+  const x = app.riskFor().find((r) => r.level === 'warning');
+  return x ? riskCard(x, { compact: true }) : '';
+}
+
+// The two weeks before a race: pacing, fueling and the race-week checklist are one tap away.
+function raceNudge() {
+  const r = app.races().find((x) => x.status !== 'skipped' && x.date > today() && diffDays(today(), x.date) <= 14 && (x.priority === 'A' || x.status === 'registered'));
+  if (!r) return '';
+  const d = diffDays(today(), r.date);
+  return html`<div class="card nudge" style="margin-top:12px"><div class="row" style="align-items:flex-start">${icon('flag', 20)}<div class="grow"><b>${r.name} in ${d} day${d === 1 ? '' : 's'}</b>
+    <p class="small muted" style="margin:2px 0 8px">${r.goalTimeSec ? 'Your pacing, splits, fueling and race-week checklist.' : 'Set a goal time and get your pacing, splits, fueling and race-week checklist.'}</p>
+    <a class="btn sm teal" href="#/races?plan=${r.id}">Open race plan ${icon('right', 14)}</a></div></div></div>`;
 }
 
 // No AI key yet (for example after bringing data in from sync, which skips setup): offer the guided setup.
@@ -179,6 +199,8 @@ export function bind(root, params, { enter }) {
   hydrateBriefs(root);
   root.onclick = async (e) => {
     if (await insightClick(e)) return;
+    if (await riskClick(e)) return;
+    if (cardClick(e)) return;
     if (handleSessionClick(e) || handleMealClick(e) || (await installClick(e))) return;
     const b = e.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'checkin') checkInSheet(today());

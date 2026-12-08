@@ -10,6 +10,8 @@ import { predictTime } from '../engine/paces.js';
 import { hoursBetween } from '../engine/recovery.js';
 import { formWord } from '../engine/load.js';
 import { insightCard, insightClick, expenditureCard, expenditureChange } from '../flows/insights.js';
+import { riskCard, riskClick } from '../flows/gear.js';
+import { reportCardHtml, streakStrip } from '../flows/weekcard-ui.js';
 import { EX_BY_ID } from '../data/exercises.js';
 import { html, icon, msgList, round, U, lineChart, barChart, legend, seg, bindSegs, busy, usd, $ } from '../ui.js';
 
@@ -46,6 +48,8 @@ export function render(params) {
   const pred = race && h.vdot ? predictTime(h.vdot, race.distanceKm * 1000) : null;
   const rev = weeklyReview({ end: addDays(D.t, -1), meals: store.between('meal', addDays(D.t, -14), D.t), workouts: D.workouts, metrics: D.metrics, plan: store.between('plan', addDays(D.t, -14), D.t), targetsFor: app.targetsFor, race, vdotNow: h.vdot, since: app.profile()?.startDate });
   const narrative = store.get(`review-${rev.end}`);
+  const lastMon = addDays(mondayOf(D.t), -7);
+  const card = app.reportCardFor(lastMon), prevCard = app.reportCardFor(addDays(lastMon, -7)), thisCard = app.reportCardFor(mondayOf(D.t));
   const exIds = [...new Set(D.workouts.flatMap((w) => (w.sets || []).filter((s) => s.sets?.some((x) => x.kg)).map((s) => s.exId)))];
 
   return html`
@@ -59,12 +63,15 @@ export function render(params) {
     <div class="card stat"><span class="l">${race ? `${race.name.split(' ').slice(0, 3).join(' ')} projection` : 'Race projection'}</span><span class="v">${pred ? fmtDuration(pred) : '–'}</span><span class="small muted">${h.vdot ? `VDOT ${round(h.vdot, 1)} from recent runs` : 'Log a run with time + distance'}</span></div>
   </div>
 
-  <div class="section"><h2>Weekly review</h2><span class="spacer"></span><span class="num" style="font-size:34px;color:${'ABC'.includes(rev.grade) ? 'var(--good)' : 'var(--bad)'}">${rev.grade}</span></div>
-  <div class="card">
-    <div class="small muted" style="margin-bottom:8px">${fmtDate(rev.start, 'md')} – ${fmtDate(rev.end, 'md')} · ${rev.points}/100</div>
+  <div class="section"><h2>Report card</h2><span class="small muted">last full week</span></div>
+  ${reportCardHtml(card, prevCard)}
+  ${thisCard?.pts != null ? html`<p class="small muted" style="margin:6px 2px 0">This week so far: <b style="color:var(--text)">${thisCard.grade}</b> (${thisCard.pts}/100)</p>` : ''}
+  ${streakStrip()}
+  <details class="card flat" style="margin-top:10px"><summary class="row" style="cursor:pointer"><b class="grow">Last 7 days in detail</b>${icon('right', 16)}</summary>
+    <div class="small muted" style="margin:8px 0">${fmtDate(rev.start, 'md')} – ${fmtDate(rev.end, 'md')}</div>
     ${msgList(rev.messages)}
     ${narrative ? html`<div class="msg info" style="margin-top:10px;white-space:pre-wrap">${icon('sparkles', 18)}<div>${narrative.text}</div></div>` : ai.hasKey() ? html`<button class="btn sm" data-act="narrative" type="button" style="margin-top:10px">${icon('sparkles', 16)} Coach’s take on this week</button>` : ''}
-  </div>
+  </details>
 
   ${learnedSection()}
 
@@ -80,6 +87,7 @@ export function render(params) {
   <div class="card" style="margin-top:10px"><b>Longest run each week</b><div class="fig sm" id="ch-long" style="margin-top:6px"></div>${legend([['var(--s2)', 'Actual'], ['var(--faint)', 'Plan', true]])}</div>
 
   ${loadSection(D)}
+  ${riskSection(D)}
 
   <div class="section"><h2>Nutrition</h2></div>
   ${expenditureCard()}<div style="height:10px"></div>
@@ -120,6 +128,18 @@ function loadSection(D) {
   <p class="small" style="margin:8px 2px 0">${fw.label}.${ratio != null && ratio > 1.5 ? ' This week’s load is well above your usual: that jump is when injuries tend to happen, so keep the next few days easy.' : ''}</p>
   <div class="card" style="margin-top:10px"><b>Fitness and fatigue</b><div class="fig sm" id="ch-fit" style="margin-top:6px"></div>${legend([['var(--s1)', 'Fitness (42-day)'], ['var(--s2)', 'Fatigue (7-day)']])}</div>
   <div class="card" style="margin-top:10px"><b>Form</b><div class="fig sm" id="ch-form" style="margin-top:6px"></div><p class="small muted">Above zero: fresh. A little below: productive training. Far below for long: time for an easier week. Effort comes from what you log (1–10); without it, a typical value for the session.</p></div>`;
+}
+
+// Injury-risk checks (engine/risk.js) and shoe mileage.
+function riskSection(D) {
+  const alerts = app.riskFor(D.t);
+  const shoes = app.shoeStatusFor(D.t).filter((x) => !x.shoe.retiredOn);
+  const trained = app.workouts().some((w) => w.date >= addDays(D.t, -28));
+  if (!alerts.length && !shoes.length && !trained) return '';
+  return html`<div class="section"><h2>Injury-risk checks</h2><span class="small muted">not a prediction: moments to be careful</span></div>
+  ${alerts.length ? alerts.map((x) => riskCard(x)) : html`<div class="card flat small">${icon('check', 16)} No warning signs in your last few weeks: no big single-run jumps, no recurring pain, rest days in place.</div>`}
+  ${shoes.length ? html`<a class="card li" href="#/settings?s=shoes" style="margin-top:8px">${icon('shoe', 20)}<div class="grow"><div class="t">Shoes</div><div class="s">${shoes.map((x) => `${x.shoe.name}: ${U.d(x.km, 0)} of ${U.d(x.limit, 0)}`).join(' · ')}</div></div>${icon('right', 18)}</a>`
+    : html`<p class="small muted" style="margin:8px 2px 0">Track your running shoes' mileage in <a href="#/settings?s=shoes">Settings → Shoes</a>.</p>`}`;
 }
 
 // Sleep and recovery: hours against your need, how steady bed and wake times are, and the daily
@@ -226,6 +246,7 @@ export function bind(root, params) {
   root.onchange = (e) => { expenditureChange(e); };
   root.onclick = async (e) => {
     if (await insightClick(e)) return;
+    if (await riskClick(e)) return;
     const b = e.target.closest('[data-act=narrative]'); if (!b) return;
     await busy(b, async () => {
       const rev = weeklyReview({ end: addDays(D.t, -1), meals: store.between('meal', addDays(D.t, -14), D.t), workouts: D.workouts, metrics: D.metrics, plan: store.between('plan', addDays(D.t, -14), D.t), targetsFor: app.targetsFor, race: app.goalRace(), vdotNow: app.history().vdot, since: app.profile()?.startDate });

@@ -1,5 +1,6 @@
 // Settings → Backups: backups to iCloud Drive / Google Drive / a folder / a file, restore, and an
 // optional passphrase. Plus the Today reminder when nothing has been backed up for a while.
+import { LOCALE } from '../lib/dates.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import * as bk from './backup.js';
@@ -11,7 +12,7 @@ const ago = (iso) => {
   const d = Math.floor((Date.now() - Date.parse(iso)) / 864e5);
   return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
 };
-const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = (iso) => new Date(iso).toLocaleString(LOCALE, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] }); } catch { return false; } };
 
 let folderState = null; // 'granted' | 'prompt' | null, filled in after render
@@ -95,7 +96,7 @@ function passphraseSheet({ title, confirm }) {
 async function restoreText(text, label) {
   const j = await bk.readBackup(text, () => passphraseSheet({ title: 'Encrypted backup' }));
   if (!j) return;
-  const at = j.exportedAt ? new Date(j.exportedAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : 'an unknown date';
+  const at = j.exportedAt ? new Date(j.exportedAt).toLocaleDateString(LOCALE, { month: 'short', day: 'numeric', year: 'numeric' }) : 'an unknown date';
   if (!(await confirmSheet(`${label} is from ${at} and has ${j.records.length} items. Restoring merges it with what’s on this device: for each item the newer version wins, so nothing newer is lost.`, { ok: 'Restore', title: 'Restore this backup?' }))) return;
   const n = await bk.restore(j);
   toast(n ? `Restored ${n} item${n === 1 ? '' : 's'}` : 'Nothing to restore: this device already has everything in it');

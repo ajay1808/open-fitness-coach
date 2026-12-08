@@ -5,6 +5,7 @@
 import * as store from './store.js';
 import { today, hhmm, nowIso, addDays } from './lib/dates.js';
 import { round } from './lib/html.js';
+import * as i18n from './i18n.js';
 import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError } from './ai-providers.js';
 
 export { PROVIDERS, detectProvider, AiError };
@@ -168,6 +169,8 @@ export async function turn({ tier = 'main', purpose, system = [], messages, tool
   if (!key) throw new AiError('no_key', 'Add an AI key (Claude, OpenAI or Gemini) in Settings → AI coach to use this.');
   checkBudget();
   const model = models(pid)[tier] || models(pid).main;
+  const lang = i18n.current();
+  if (lang !== 'en') system = [...system, `Write everything the person reads (replies, notes, explanations, summaries) in ${i18n.label(lang)} (language code ${lang}). Keep JSON keys, ids, enum values and units exactly as specified.`];
   const r = await adapter(pid).turn({ key, model, system, messages, tools, schema, webSearch, maxTokens, effort });
   r.costUsd = await recordUsage(purpose, pid, r.model || model, r.usage);
   r.provider = pid;

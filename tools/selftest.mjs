@@ -17,7 +17,7 @@ import { fmtPace, vdot, predictTime } from '../js/engine/paces.js';
 import { climb } from '../js/engine/routing.js';
 import { clothing, paceAdjust, bestWindow, rankRoutes } from '../js/engine/weather.js';
 import { readiness, weeklyReview } from '../js/engine/coach.js';
-import { addDays } from '../js/lib/dates.js';
+import { addDays, range } from '../js/lib/dates.js';
 import { fitActivity } from '../js/lib/fit.js';
 import { unzip, gunzip } from '../js/lib/unzip.js';
 import { makeFit, makeZip } from './fixtures/make-fit.mjs';
@@ -633,6 +633,79 @@ console.log('sync: plain-words connection problems');
   await test('pasted repo URL or owner/repo is understood', () => {
     eq(sync.parseRepo('', 'https://github.com/sam/coach-data.git'), { owner: 'sam', repo: 'coach-data' });
     eq(sync.parseRepo(' sam ', 'sam/coach-data'), { owner: 'sam', repo: 'coach-data' });
+  });
+}
+
+console.log('race day, injury risk, report card, pantry, reminders, languages');
+{
+  const rd = await import('../js/engine/raceday.js');
+  const risk = await import('../js/engine/risk.js');
+  const wc = await import('../js/engine/weekcard.js');
+  const { pantryMatches } = await import('../js/engine/mealplan.js');
+  const rem = await import('../js/engine/reminders.js');
+  const T = '2026-12-08';
+
+  await test('race plan runs at what training supports, with the goal as a stretch', () => {
+    const t = rd.target({ distKm: 21.1, goalTimeSec: 8100, proj: { timeSec: 8800 } });
+    eq([t.timeSec, t.stretchSec, t.tone], [8800, 8100, 'warning']);
+    eq(rd.target({ distKm: 21.1, goalTimeSec: 8700, proj: { timeSec: 8800 } }).tone, 'praise');
+  });
+  await test('race fueling follows duration and health conditions', () => {
+    const f = rd.fuelPlan({ timeSec: 150 * 60, distKm: 21.1, weightKg: 70, noCaffeine: true });
+    eq(f.carbsPerHour, [30, 60]);
+    ok(f.schedule.length >= 2 && f.schedule.at(-1).min <= 135, 'gels stop 15 min before the end');
+    ok(f.before.some((b) => /Skip extra caffeine/.test(b.text)), 'caffeine left out with a reason');
+    eq(rd.fuelPlan({ timeSec: 40 * 60, distKm: 8 }).schedule, []);
+  });
+  await test('single-run spike and worn shoes are flagged', () => {
+    const run = (date, km) => ({ date, type: 'run', run: { distKm: km } });
+    const r = risk.injuryRisk({ workouts: [run(addDays(T, -12), 3), run(addDays(T, -5), 3), run(T, 5)], today: T });
+    ok(r.some((x) => x.id === `spike-${T}` && x.level === 'warning'), 'expected a spike warning');
+    const st = risk.shoeStatus([{ id: 's1', name: 'Pair', startKm: 600, since: addDays(T, -60) }], [run(addDays(T, -1), 60)], { today: T });
+    eq([st[0].km, st[0].level], [660, 'over']);
+    eq(risk.defaultShoe([{ id: 'a', since: '2026-01-01', retiredOn: '2026-06-01' }, { id: 'b', since: '2026-06-02' }], '2026-03-01').id, 'a');
+  });
+  await test('weekly report card grades what was planned and done', () => {
+    const start = '2026-11-30', end = '2026-12-06';
+    const plan = [0, 2, 5].map((i) => ({ id: `p${i}`, date: addDays(start, i), type: 'run' }));
+    const workouts = plan.map((p) => ({ date: p.date, type: 'run', run: { distKm: 4 } }));
+    const card = wc.reportCard({ start, end, today: T, plan, workouts, targetsFor: () => ({}) });
+    eq(card.areas.find((a) => a.key === 'training').grade, 'A');
+    const meals = range(addDays(T, -9), T).filter((d) => d !== addDays(T, -4)).map((date) => ({ date }));
+    eq(wc.streaks({ meals, today: T }).food.count, 10, 'one missed day keeps the streak');
+  });
+  await test('pantry recipes put meals you can make now first, with steps', () => {
+    const m = MEALS.find((x) => x.items.length >= 2);
+    const pantry = Object.fromEntries(m.items.map(([id]) => [id, 'have']));
+    const out = pantryMatches({ diet: { pattern: 'omnivore', allergies: [], dislikes: [] }, pantry, limit: 50 });
+    ok(out.length && out[0].missing.length === 0, 'first match needs nothing more');
+    ok(out.some((x) => x.meal.id === m.id), 'the fully stocked meal is suggested');
+    eq(MEALS.filter((x) => !x.steps?.length || x.steps.some((st) => !String(st).trim())).map((x) => x.id), []);
+  });
+  await test('calendar file: valid lines, alerts, repeating reminders, real races only', () => {
+    const plan = [{ id: 'plan-2026-12-09-run', date: '2026-12-09', type: 'run', title: 'Easy run 25 min', subtitle: 'A, long; subtitle with, commas and a very long description that needs folding past seventy-five octets' },
+      { id: 'plan-2026-12-12-str', date: '2026-12-12', type: 'strength', title: 'Strength A' }, { id: 'plan-2026-12-10-mob', date: '2026-12-10', type: 'mobility', title: 'Posture' }];
+    const races = [{ id: 'r1', name: 'Goal', date: '2027-02-28', distanceKm: 21.1, priority: 'A', startTime: '08:30' }, { id: 'r2', name: 'Maybe', date: '2027-03-01', distanceKm: 10, status: 'tba', priority: 'A' }, { id: 'r3', name: 'Considering', date: '2027-04-01', distanceKm: 10, status: 'considering' }];
+    const ev = rem.reminderEvents({ plan, races, settings: { weighIn: { on: true, day: 1 } }, today: T, appUrl: 'https://example.org/' });
+    eq(ev.map((e) => e.kind), ['session', 'session', 'race', 'checkin', 'weighin']);
+    eq([ev[0].time, ev[1].time, ev[2].time], ['07:00', '08:30', '08:30']);
+    const ics = rem.buildIcs({ events: ev, now: new Date('2026-12-08T12:00:00Z') });
+    const lines = ics.split('\r\n');
+    ok(lines.every((l) => new TextEncoder().encode(l).length <= 75), 'lines fold at 75 octets');
+    ok(ics.includes('RRULE:FREQ=WEEKLY;BYDAY=MO') && ics.includes('RRULE:FREQ=DAILY') && ics.includes('TRIGGER:-PT30M'), 'alerts and repeats');
+    ok(ics.includes('DTSTART:20270228T083000') && ics.includes('\\,'), 'race start time, escaped commas');
+    eq(rem.suggestBedtime('06:45', 8), '22:15');
+    eq(rem.badgeCount({ plan: [{ type: 'run' }, { type: 'mobility' }], workouts: [], checkedIn: false }), 2);
+  });
+  await test('Spanish dictionary: exact strings, patterns, English fallback', async () => {
+    const i18n = await import('../js/i18n.js');
+    const es = await import('../js/i18n/es.js');
+    eq(Object.entries(es.strings).filter(([, v]) => typeof v !== 'string' || !v.trim()).map(([k]) => k), []);
+    await i18n.use('es', { save: false });
+    eq([i18n.t('Today'), i18n.t('3 weeks'), i18n.t('1 week'), i18n.t('Weight (lb)'), i18n.t('Saved.'.replace('Saved', 'Done')), i18n.t('Not a known string')],
+      ['Hoy', '3 semanas', '1 semana', 'Peso (lb)', 'Hecho.', 'Not a known string']);
+    await i18n.use('en', { save: false });
+    eq(i18n.t('Today'), 'Today');
   });
 }
 

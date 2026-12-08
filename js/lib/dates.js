@@ -1,5 +1,8 @@
 // Local-date helpers. Dates are 'YYYY-MM-DD' strings in the user's local time zone.
 export const pad = (n) => String(n).padStart(2, '0');
+// The app's language for dates and times (i18n.js sets it); undefined means the browser's own.
+export let LOCALE;
+export const setLocale = (l) => { LOCALE = l || undefined; };
 export const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => ymd(new Date());
 export const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -13,11 +16,11 @@ export const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function fmtDate(s, style = 'short') {
   const d = parseYmd(s);
-  if (style === 'long') return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  if (style === 'day') return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
-  if (style === 'md') return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  if (style === 'full') return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  if (style === 'long') return d.toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
+  if (style === 'day') return d.toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' });
+  if (style === 'md') return d.toLocaleDateString(LOCALE, { month: 'short', day: 'numeric' });
+  if (style === 'full') return d.toLocaleDateString(LOCALE, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(LOCALE, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 export function relDay(s, ref = today()) {

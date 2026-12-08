@@ -1,6 +1,6 @@
 // Shared UI: icons, sheets, toasts, unit formatting, and small SVG charts with hover tooltips.
 import { html, raw, esc, round, clamp } from './lib/html.js';
-import { parseYmd, fmtDate } from './lib/dates.js';
+import { parseYmd, fmtDate, LOCALE } from './lib/dates.js';
 import * as store from './store.js';
 
 // ---------- DOM helpers ----------
@@ -60,6 +60,13 @@ const P = {
   lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   dollar: '<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  shoe: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  award: '<circle cx="12" cy="8" r="6"/><path d="M15.48 12.89 17 22l-5-3-5 3 1.52-9.11"/>',
 };
 export const icon = (name, size = 22, cls = '') => raw(`<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.info}</svg>`);
 
@@ -272,7 +279,7 @@ export function lineChart(el, { series, yFmt = (v) => round(v, 1), band = null, 
     s += '</g><g class="axis">';
     for (let v = y0; v <= y1 + 1e-9; v += step) s += `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${esc(yFmt(round(v, 6)))}</text>`;
     const xt = [x0, (x0 + x1) / 2, x1];
-    xt.forEach((ms, i) => { const d = new Date(ms); const lab = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); s += `<text x="${m.l + ((ms - x0) / (x1 - x0)) * (W - m.l - m.r)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === 2 ? 'end' : 'middle'}">${lab}</text>`; });
+    xt.forEach((ms, i) => { const d = new Date(ms); const lab = d.toLocaleDateString(LOCALE, { month: 'short', day: 'numeric' }); s += `<text x="${m.l + ((ms - x0) / (x1 - x0)) * (W - m.l - m.r)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === 2 ? 'end' : 'middle'}">${lab}</text>`; });
     s += '</g>';
     if (band) s += `<rect x="${m.l}" width="${W - m.l - m.r}" y="${Y(band.hi)}" height="${Math.max(1, Y(band.lo) - Y(band.hi))}" fill="var(--good)" opacity=".1" rx="4"/>`;
     if (bandPoints?.length) {
@@ -393,6 +400,24 @@ export function download(name, text, type = 'application/json') {
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Print a piece of HTML on its own; the print dialog's "Save as PDF" makes the file. The app hides
+// while printing (css: body.printing) and comes back afterwards.
+export function printHtml(content, { title = document.title } = {}) {
+  let root = document.getElementById('print-root');
+  if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.append(root); }
+  root.innerHTML = String(content);
+  const before = document.title;
+  document.title = title; // becomes the PDF's file name in most browsers
+  document.body.classList.add('printing');
+  const done = () => {
+    document.body.classList.remove('printing'); root.innerHTML = ''; document.title = before;
+    window.removeEventListener('afterprint', done); window.removeEventListener('hashchange', done);
+  };
+  window.addEventListener('afterprint', done);
+  window.addEventListener('hashchange', done); // some mobile browsers never fire afterprint
+  setTimeout(() => { try { window.print(); } catch { done(); } }, 60);
 }
 
 export const empty = (title, text, action = '') => html`<div class="empty"><h3>${title}</h3><p>${text}</p>${action}</div>`;

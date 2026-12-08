@@ -3,7 +3,7 @@
 import * as store from '../store.js';
 import { askConsent } from '../privacy.js';
 import * as app from '../app.js';
-import { today, DOW_SHORT, addDays, fmtDate } from '../lib/dates.js';
+import { today, DOW_SHORT, addDays, fmtDate, LOCALE } from '../lib/dates.js';
 import { DIET_PATTERNS } from '../data/foods.js';
 import { GUARDRAIL_TEMPLATES, TAG_LABELS, TEMPLATE_BY_ID, CONDITION_GROUPS, COMMON_IDS, searchConditions } from '../data/guardrails.js';
 import { CHECKINS, CHECKIN_BY_KEY, CHECKIN_GROUPS, CONDITION_CHECKINS, MODE_LABEL, customItem } from '../data/checkins.js';
@@ -349,7 +349,7 @@ export function secTraining(p) {
       <label class="field">Long run day<select data-p="schedule.longRunDay" data-t="num">${DAYS.map((d) => html`<option value="${d}" ${s.longRunDay === d ? 'selected' : ''}>${DOW_SHORT[d]}</option>`)}</select></label>
       ${days('schedule.strengthDays', 'Strength days', s.strengthDays)}
       ${days('schedule.mobilityDays', 'Stretching (10 min) on rest days', s.mobilityDays)}
-      <label class="field">Usual run time<select data-p="schedule.runHour" data-t="num">${Array.from({ length: 17 }, (_, i) => i + 5).map((h) => html`<option value="${h}" ${(s.runHour ?? 7) === h ? 'selected' : ''}>${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })}</option>`)}</select></label>
+      <label class="field">Usual run time<select data-p="schedule.runHour" data-t="num">${Array.from({ length: 17 }, (_, i) => i + 5).map((h) => html`<option value="${h}" ${(s.runHour ?? 7) === h ? 'selected' : ''}>${new Date(2000, 0, 1, h).toLocaleTimeString(LOCALE, { hour: 'numeric' })}</option>`)}</select></label>
       <p class="small muted" style="margin:0">The plan still keeps you to safe limits (rest days, runs per week for your level) and says what it changed.</p></div></details>
   </div>`;
 }
