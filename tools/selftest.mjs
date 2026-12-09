@@ -17,7 +17,7 @@ import { fmtPace, vdot, predictTime } from '../js/engine/paces.js';
 import { climb } from '../js/engine/routing.js';
 import { clothing, paceAdjust, bestWindow, rankRoutes } from '../js/engine/weather.js';
 import { readiness, weeklyReview } from '../js/engine/coach.js';
-import { addDays, range } from '../js/lib/dates.js';
+import { addDays, range, today } from '../js/lib/dates.js';
 import { fitActivity } from '../js/lib/fit.js';
 import { unzip, gunzip } from '../js/lib/unzip.js';
 import { makeFit, makeZip } from './fixtures/make-fit.mjs';
@@ -76,6 +76,23 @@ await test('medications: class match and timed guardrail', () => {
 });
 
 console.log('nutrition');
+await test('food box matches your foods without AI only when every word fits', async () => {
+  const { matchMeal } = await import('../js/engine/foodmatch.js');
+  const veg = (f) => (f.contains || []).some((c) => ['meat', 'fish', 'shellfish'].includes(c));
+  const m = (t) => matchMeal(t, FOODS, { excluded: veg });
+  const ids = (r) => r.items.map((i) => `${i.qty}×${i.food.id}`);
+  eq(ids(m('black coffee')), ['1×coffee-black'], 'not black beans:'); ok(m('black coffee').confident);
+  eq(ids(m('2 eggs')), ['2×egg'], 'plurals:');
+  const thali = m('2 rotis, dal and a cup of curd');
+  eq(ids(thali), ['2×chapati', '1×dal-toor', '1×curd']); ok(thali.confident, 'logged with no AI call');
+  eq(ids(m('moong dal and rice')), ['1×dal-moong', '1×brown-rice'], 'the more specific dal:');
+  const wrap = m('paneer tikka wrap from the cafe');
+  ok(!wrap.confident && !wrap.items.length, 'a dish is not its first ingredient');
+  ok(!m('2 scrambled eggs').confident, 'cooking changes it: ask the AI');
+  ok(!m('coffee with milk').confident && m('oats with a cup of milk').confident, 'a splash of milk is not a cup, a cup is');
+  ok(!m('chicken breast').items.length, 'diet respected');
+  eq(ids(matchMeal('2 scrambled eggs', FOODS, { partial: true })), ['2×egg'], 'without a key, a close match is offered:');
+});
 await test('targets keep your own calorie range width and shift by day', () => {
   const p = profile({ targets: { kcal: [2000, 2300] } });
   const rest = dailyTargets(p, { dayType: 'rest' }), long = dailyTargets(p, { dayType: 'long' });
@@ -614,6 +631,137 @@ console.log('AI providers and coach team (mocked APIs)');
 
   await test('key formats are recognised', () => {
     eq(['sk-ant-api03-abc', 'sk-proj-abcdefghijklmnop1234', 'AIzaSyA1234567890abcdefghijk', 'hello'].map(ai.detectProvider), ['anthropic', 'openai', 'gemini', null]);
+  });
+  await test('Claude: the cached prefix (tools, instructions, data) is byte-identical between messages', async () => {
+    await reset();
+    const bodies = [];
+    globalThis.fetch = async (url, opt = {}) => {
+      const u = String(url);
+      if (/\/v1\/models/.test(u)) return reply({ data: [{ id: 'claude-haiku-5-5', type: 'model', display_name: 'Haiku', created_at: '2026-01-01T00:00:00Z' }, { id: 'claude-sonnet-5-5', type: 'model', display_name: 'Sonnet', created_at: '2026-01-01T00:00:00Z' }, { id: 'claude-opus-5-5', type: 'model', display_name: 'Opus', created_at: '2026-01-01T00:00:00Z' }], has_more: false, first_id: 'a', last_id: 'b' });
+      const b = JSON.parse(opt.body); bodies.push(b);
+      return reply({ id: `msg_${bodies.length}`, type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text: 'Aim for 40 g at dinner.' }], stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 10 } });
+    };
+    try {
+      await ai.connectKey('sk-ant-api03-test0123456789');
+      for (const q of ['What should I eat for dinner?', 'How much protein do I need today?']) await ai.coachChat({ userText: q, ctx: app.aiContext(), handlers: app.aiHandlers() });
+      eq(bodies.length, 2, 'two calls');
+      const [a, b] = bodies;
+      ok(a.model === b.model && a.model === 'claude-sonnet-5-5', `same specialist model (${a.model})`);
+      eq(JSON.stringify(a.tools), JSON.stringify(b.tools), 'tools');
+      eq(JSON.stringify(a.system), JSON.stringify(b.system), 'instructions and data');
+      ok(a.system[0].cache_control && a.system.at(-1).cache_control, 'breakpoints on the fixed instructions and the data');
+      ok(JSON.stringify(a.messages.at(-1)).includes('cache_control'), 'breakpoint on the conversation');
+      ok(!/\d{2}:\d{2}:\d{2}|T\d{2}:\d{2}/.test(JSON.stringify(a.system)), 'no clock time in the instructions');
+      // On the 5.5 models a prefix caches from 512 tokens: every specialist's fixed part is above that.
+      const { TEAM } = await import('../js/ai-team.js');
+      for (const id of Object.keys(TEAM)) {
+        bodies.length = 0;
+        await (await import('../js/ai-team.js')).askMember(id, 'Say hi.', { ctx: app.aiContext(), handlers: app.aiHandlers() });
+        const fixed = JSON.stringify(bodies[0].tools || []).length + bodies[0].system[0].text.length;
+        ok(fixed / 4 >= 512, `${id}: fixed prefix ~${Math.round(fixed / 4)} tokens is too short to cache`);
+      }
+    } finally { globalThis.fetch = realFetch; }
+  });
+  await test('weekly review at half price: queued, collected later, on Claude, OpenAI and Gemini', async () => {
+    const rv = await import('../js/flows/review.js');
+    const now = (s) => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    const text = 'Grade: B. Protein was steady; add a third easy run next week.';
+    const KEYS = { anthropic: 'sk-ant-api03-test0123456789', openai: 'sk-test-0123456789abcdefghij', gemini: 'AIzaTest0123456789abcdefghijklmnop' };
+    for (const pid of ['anthropic', 'openai', 'gemini']) {
+      await reset();
+      let ready = false, submitted = null;
+      globalThis.fetch = async (url, opt = {}) => {
+        const u = String(url), m = opt.method || 'GET';
+        if (/\/v1\/models$|\/v1\/models\?|v1beta\/models\?/.test(u)) return reply(pid === 'gemini' ? { models: [{ name: 'models/gemini-9-pro', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-9-flash', supportedGenerationMethods: ['generateContent'] }] }
+          : pid === 'openai' ? { data: [{ id: 'gpt-9-sol', created: 1 }, { id: 'gpt-9-mini', created: 1 }] }
+          : { data: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'].map((id) => ({ id, type: 'model', display_name: id, created_at: now() })), has_more: false, first_id: 'a', last_id: 'b' });
+        if (pid === 'anthropic') {
+          const batch = (ended) => ({ id: 'msgbatch_1', type: 'message_batch', processing_status: ended ? 'ended' : 'in_progress', request_counts: { processing: ended ? 0 : 1, succeeded: ended ? 1 : 0, errored: 0, canceled: 0, expired: 0 }, created_at: now(), expires_at: now(), ended_at: ended ? now() : null, archived_at: null, cancel_initiated_at: null, results_url: ended ? 'https://api.anthropic.com/v1/messages/batches/msgbatch_1/results' : null });
+          if (m === 'POST' && /\/v1\/messages\/batches/.test(u)) { submitted = JSON.parse(opt.body); return reply(batch(false)); }
+          if (/\/results/.test(u)) return new Response(`${JSON.stringify({ custom_id: submitted.requests[0].custom_id, result: { type: 'succeeded', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 4000, output_tokens: 400 } } } })}\n`, { status: 200, headers: { 'content-type': 'application/binary' } });
+          if (/\/v1\/messages\/batches\/msgbatch_1/.test(u)) return reply(batch(ready));
+        }
+        if (pid === 'openai') {
+          if (u.endsWith('/v1/files') && m === 'POST') { ok(opt.body instanceof FormData && opt.body.get('purpose') === 'batch', 'JSONL upload for a batch'); submitted = JSON.parse(await opt.body.get('file').text()); return reply({ id: 'file-in' }); }
+          if (u.endsWith('/v1/batches') && m === 'POST') { const b = JSON.parse(opt.body); ok(b.endpoint === '/v1/responses' && b.input_file_id === 'file-in', 'batch on the Responses API'); return reply({ id: 'batch_1', status: 'validating' }); }
+          if (u.endsWith('/v1/batches/batch_1')) return reply(ready ? { id: 'batch_1', status: 'completed', output_file_id: 'file-out' } : { id: 'batch_1', status: 'in_progress' });
+          if (u.endsWith('/v1/files/file-out/content')) return new Response(`${JSON.stringify({ custom_id: submitted.custom_id, response: { status_code: 200, body: { model: 'gpt-9-sol', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }], usage: { input_tokens: 4000, output_tokens: 400 } } }, error: null })}\n`, { status: 200 });
+        }
+        if (pid === 'gemini') {
+          if (/:batchGenerateContent$/.test(u)) { submitted = JSON.parse(opt.body); ok(submitted.batch.input_config.requests.requests[0].request.systemInstruction, 'request inline'); return reply({ name: 'batches/abc123', metadata: { state: 'BATCH_STATE_PENDING' } }); }
+          if (/v1beta\/batches\/abc123$/.test(u)) return reply(ready ? { name: 'batches/abc123', done: true, metadata: { state: 'BATCH_STATE_SUCCEEDED' }, response: { inlinedResponses: { inlinedResponses: [{ metadata: { key: submitted.batch.display_name }, response: { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 4000, candidatesTokenCount: 400 } } }] } } } : { name: 'batches/abc123', metadata: { state: 'BATCH_STATE_RUNNING' } });
+        }
+        throw new Error(`unexpected ${m} ${u}`);
+      };
+      try {
+        await ai.connectKey(KEYS[pid]);
+        if (pid !== 'anthropic') ai.setPrice(ai.models().deep, { in: 2, out: 10 });
+        const end = '2026-12-06';
+        const job = await rv.writeLater(end);
+        ok(job.batchId && rv.pendingReview()?.id === job.id, `${pid}: queued`);
+        eq(await rv.collect(), { done: 0, failed: 0 }, `${pid}: still running`);
+        ready = true;
+        eq(await rv.collect(), { done: 1, failed: 0 }, `${pid}: collected`);
+        ok(rv.reviewFor(end)?.text === text && !rv.pendingReview(), `${pid}: review saved, queue empty`);
+        const rec = store.all('ai').find((r) => r.purpose === 'review');
+        const full = ai.costOf(rec.model, { input: 4000, output: 400 });
+        ok(rec.batch && Math.abs(rec.costUsd - full / 2) < 1e-5, `${pid}: billed at half price (${rec.costUsd} vs ${full})`);
+      } finally { globalThis.fetch = realFetch; store.setLocal('aiJobs', null); }
+    }
+  });
+  await test('custom endpoint: OpenRouter priced from its list, Ollama free, tools and JSON round-trip', async () => {
+    for (const kind of ['openrouter', 'ollama']) {
+      await reset();
+      const base = kind === 'ollama' ? 'http://localhost:11434/v1' : 'https://openrouter.ai/api/v1';
+      const seen = [];
+      globalThis.fetch = async (url, opt = {}) => {
+        const u = String(url);
+        ok(u.startsWith(base), `only the endpoint is called (${u})`);
+        ok(kind === 'ollama' ? !opt.headers.authorization : opt.headers.authorization === 'Bearer sk-or-v1-test', 'key only where given');
+        if (u.endsWith('/models')) return reply({ data: kind === 'ollama' ? [{ id: 'qwen9:32b' }, { id: 'qwen9:4b' }, { id: 'nomic-embed-text' }] : [{ id: 'vendor/big-model', name: 'Big', pricing: { prompt: '0.000002', completion: '0.000008' } }, { id: 'vendor/model-mini', pricing: { prompt: '0.0000002', completion: '0.0000008' } }] });
+        const b = JSON.parse(opt.body); seen.push(b);
+        ok(b.messages[0].role === 'system', 'instructions as a system message');
+        const usage = { prompt_tokens: 1000, completion_tokens: 100 };
+        if (b.response_format?.type === 'json_schema' && kind === 'ollama') return new Response(JSON.stringify({ error: { message: 'response_format json_schema not supported' } }), { status: 400 });
+        if (b.response_format) return reply({ model: b.model, choices: [{ message: { role: 'assistant', content: 'Here it is: {"items":[{"name":"Masala dosa","servings":1,"serving":"1","kcal":420,"protein":9,"carbs":60,"fat":16,"fiber":5,"probiotic":false,"tags":["restaurant"],"confidence":"medium","libraryId":""}],"assumptions":"","question":""}' }, finish_reason: 'stop' }], usage });
+        const toolMsgs = b.messages.filter((m) => m.role === 'tool');
+        if (b.tools && !toolMsgs.length) return reply({ model: b.model, choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'log_meal', arguments: kind === 'ollama' ? { date: today(), slot: 'lunch', description: 'dosa', items: [{ name: 'Dosa', kcal: 400, protein: 8, carbs: 60, fat: 14, fiber: 4, probiotic: false }] } : JSON.stringify({ date: today(), slot: 'lunch', description: 'dosa', items: [{ name: 'Dosa', kcal: 400, protein: 8, carbs: 60, fat: 14, fiber: 4, probiotic: false }] }) } }] }, finish_reason: 'tool_calls' }], usage });
+        if (toolMsgs.length) { ok(toolMsgs[0].tool_call_id === 'c1' && b.messages.some((m) => m.tool_calls?.[0]?.id === 'c1'), 'tool call and result paired'); return reply({ model: b.model, choices: [{ message: { role: 'assistant', content: '<think>log it</think>Logged lunch: dosa, 400 kcal.' }, finish_reason: 'stop' }], usage }); }
+        return reply({ model: b.model, choices: [{ message: { role: 'assistant', content: 'Hello!' }, finish_reason: 'stop' }], usage });
+      };
+      try {
+        const r = await ai.connectCustom({ base: `${base}/`, key: kind === 'ollama' ? '' : 'sk-or-v1-test' });
+        ok(r.provider === 'custom' && ai.provider() === 'custom' && ai.PROVIDERS.custom.host === new URL(base).host, `${kind}: connected`);
+        eq([r.models.quick, r.models.main], kind === 'ollama' ? ['qwen9:4b', 'qwen9:32b'] : ['vendor/model-mini', 'vendor/big-model'], `${kind}: small model for quick jobs:`);
+        ok(!ai.models().list.some((x) => /embed/.test(x.id)), 'embedding models left out');
+        const out = await ai.coachChat({ userText: 'Had a dosa for lunch', ctx: app.aiContext(), handlers: app.aiHandlers() });
+        eq(out.text, 'Logged lunch: dosa, 400 kcal.', `${kind}: reply without the thinking:`);
+        eq(store.all('meal').map((m) => m.text), ['dosa'], `${kind}: logged by the tool call:`);
+        const meal = await ai.parseMeal({ text: 'masala dosa from a restaurant', library: [] });
+        eq(meal.items[0].kcal, 420, `${kind}: JSON read even with words around it:`);
+        if (kind === 'ollama') ok(seen.some((b) => b.response_format?.type === 'json_object'), 'falls back to plain JSON mode');
+        const spent = store.all('ai').reduce((a, x) => a + (x.costUsd || 0), 0);
+        ok(kind === 'ollama' ? spent === 0 : spent > 0 && store.all('ai').every((x) => x.costUsd != null), `${kind}: ${kind === 'ollama' ? 'free on your computer' : 'priced from the model list'} ($${spent})`);
+        ok(!ai.canBatch(), 'no half-price batch on custom endpoints');
+        await ai.findRaces({ location: 'x', distances: 'half', window: 'spring' }).then(() => ok(false, 'web search should be refused'), (e) => ok(e.code === 'unsupported', e.message));
+      } finally { globalThis.fetch = realFetch; ai.removeKey('custom'); }
+    }
+    let bad = null; try { await ai.connectCustom({ base: 'http://example.com/v1' }); } catch (e) { bad = e; }
+    ok(bad?.code === 'format', 'plain http only for this computer or the home network');
+  });
+  await test('AI eval: every case finds its session and routes where it should (no key needed)', async () => {
+    const ev = await import('./ai-eval.mjs');
+    const { routeMessage } = await import('../js/ai-team.js');
+    await ev.seedStore();
+    const x = ev.helpers();
+    const off = [];
+    for (const c of ev.CASES) {
+      const s = c.setup ? c.setup(x) : {};
+      ok(s, `${c.id}: no matching session in the seeded plan`);
+      const r = routeMessage(typeof c.say === 'function' ? c.say(x, s) : c.say);
+      if ((r.member || 'lead') !== c.route) off.push(`${c.id} → ${r.member || 'lead'}`);
+    }
+    eq(off, [], 'routing:');
   });
   await reset();
 }

@@ -6,9 +6,9 @@ import * as store from './store.js';
 import { today, hhmm, nowIso, addDays } from './lib/dates.js';
 import { round } from './lib/html.js';
 import * as i18n from './i18n.js';
-import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError, keepKnown } from './ai-providers.js';
+import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError, keepKnown, setCustom, isLocalBase, CUSTOM_PRESETS } from './ai-providers.js';
 
-export { PROVIDERS, detectProvider, AiError };
+export { PROVIDERS, detectProvider, AiError, CUSTOM_PRESETS, isLocalBase };
 
 // Prices in USD per million tokens (input, output, cache read), standard paid tier, checked on each
 // company's pricing page on PRICES_CHECKED. They change: anyone can enter their own model price in
@@ -48,7 +48,8 @@ function migrateKeys() {
   store.setLocal('anthropicKey', null);
 }
 export const keys = () => { migrateKeys(); return store.local('aiKeys') || {}; };
-export const provider = () => { const k = keys(); const p = store.local('aiProvider'); return p && k[p] ? p : Object.keys(PROVIDERS).find((x) => k[x]) || null; };
+export const customConfig = () => store.local('aiCustom');
+export const provider = () => { setCustom(customConfig()); const k = keys(); const p = store.local('aiProvider'); return p && k[p] ? p : Object.keys(PROVIDERS).find((x) => k[x]) || null; };
 export const providerInfo = () => PROVIDERS[provider()] || null;
 export const apiKey = () => keys()[provider()] || null;
 export const hasKey = () => !!apiKey();
@@ -57,6 +58,8 @@ export const hasKey = () => !!apiKey();
 export async function connectKey(raw) {
   const key = (raw || '').trim();
   const pid = detectProvider(key);
+  if (/^sk-or-/.test(key)) throw new AiError('format', 'That’s an OpenRouter key: connect it under “Another service or a model on your computer”, with OpenRouter picked.');
+  if (/^gsk_/.test(key)) throw new AiError('format', 'That’s a Groq key: connect it under “Another service or a model on your computer”, with Groq picked.');
   if (!pid) throw new AiError('format', 'That doesn’t look like a Claude (sk-ant-…), OpenAI (sk-…) or Gemini (AIza…) key.');
   const list = await ADAPTERS[pid].listModels(key);
   if (!list.length) throw new AiError('models', `The key works, but it can’t use any chat models yet. Check your ${PROVIDERS[pid].company} account.`);
@@ -66,9 +69,35 @@ export async function connectKey(raw) {
   store.setLocal('aiModels', { ...(store.local('aiModels') || {}), [pid]: { ...defaults, list: list.slice(0, 80) } });
   return { provider: pid, info: PROVIDERS[pid], models: defaults, count: list.length };
 }
+// Any OpenAI-compatible server (OpenRouter, Groq, Ollama, LM Studio…): its address, and a key if
+// it needs one. Checked by listing its models. Your data goes to that address and nowhere else.
+export async function connectCustom({ base: raw, key: rawKey = '' }) {
+  const base = String(raw || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  let url;
+  try { url = new URL(base); } catch { throw new AiError('format', 'That isn’t a web address. It looks like https://openrouter.ai/api/v1 or http://localhost:11434/v1.'); }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalBase(base))) throw new AiError('format', 'Use an https:// address (plain http only for a server on this computer or your home network).');
+  const key = String(rawKey || '').trim() || 'none';
+  const prev = customConfig();
+  setCustom({ base });
+  let list;
+  try { list = await ADAPTERS.custom.listModels(key, base); } catch (e) { setCustom(prev); throw e; }
+  if (!list.length) { setCustom(prev); throw new AiError('models', 'It answered, but lists no chat models. Load or pull a model first.'); }
+  const local = isLocalBase(base);
+  if (local) list = list.map((m) => ({ ...m, price: { in: 0, out: 0 } })); // your own computer: free
+  const known = prev?.base === base ? (store.local('aiModels') || {}).custom : null;
+  const defaults = ADAPTERS.custom.pickDefaults(list, known);
+  store.setLocal('aiCustom', { base, local });
+  store.setLocal('aiKeys', { ...keys(), custom: key });
+  store.setLocal('aiProvider', 'custom');
+  store.setLocal('aiModels', { ...(store.local('aiModels') || {}), custom: { ...defaults, list: list.slice(0, 400) } });
+  return { provider: 'custom', info: PROVIDERS.custom, models: defaults, count: list.length, local };
+}
+export const canBatch = (pid = provider()) => !!ADAPTERS[pid]?.batchSubmit;
+
 export function removeKey(pid = provider()) {
   const k = { ...keys() }; delete k[pid];
   store.setLocal('aiKeys', k);
+  if (pid === 'custom') { store.setLocal('aiCustom', null); setCustom(null); }
   if (store.local('aiProvider') === pid) store.setLocal('aiProvider', Object.keys(k)[0] || null);
 }
 export function useProvider(pid) { if (keys()[pid]) store.setLocal('aiProvider', pid); }
@@ -105,6 +134,8 @@ export function priceOf(model) {
   const custom = (store.local('aiPrices') || {})[model];
   if (custom && custom.in != null && custom.out != null) return { in: custom.in, out: custom.out, cacheRead: custom.in * 0.1, custom: true };
   const id = String(model || '').replace(/^models\//, '');
+  const listed = (store.local('aiModels') || {}).custom?.list?.find((x) => x.id === id)?.price; // OpenRouter's list, or free on your own computer
+  if (listed && customConfig()) return { in: listed.in, out: listed.out, cacheRead: listed.in * 0.1, ...(listed.in === 0 && listed.out === 0 ? { local: true } : {}) };
   const table = { ...MODELS, ...KNOWN_PRICES };
   const k = table[id] || table[Object.keys(table).filter((x) => id.startsWith(`${x}-`)).sort((a, b) => b.length - a.length)[0]];
   if (!k) return null;
@@ -113,10 +144,11 @@ export function priceOf(model) {
 export function setPrice(model, price) { store.setLocal('aiPrices', { ...(store.local('aiPrices') || {}), [model]: price }); }
 
 // ---------- spend ----------
+// u.batch: run through the batch API, where every company charges half.
 export function costOf(model, u = {}) {
   const p = priceOf(model);
   if (!p) return null;
-  return ((u.input || 0) * p.in + (u.cacheWrite || 0) * p.in * 0.25 + (u.cacheRead || 0) * p.cacheRead + (u.output || 0) * p.out) / 1e6 + (u.searches || 0) * searchUsd(model);
+  return (((u.input || 0) * p.in + (u.cacheWrite || 0) * p.in * 0.25 + (u.cacheRead || 0) * p.cacheRead + (u.output || 0) * p.out) / 1e6) * (u.batch ? 0.5 : 1) + (u.searches || 0) * searchUsd(model);
 }
 
 // ---------- what a month costs ----------
@@ -135,15 +167,17 @@ const PER_ACTION = {
   labels: { tier: 'quick', input: 2500, output: 500 },
   chat: { tier: 'main', input: 7000, cacheRead: 14000, cacheWrite: 3000, output: 1500 },
   route: { tier: 'quick', input: 5000, cacheRead: 6000, output: 500, share: 'chat', times: 0.4 },
-  week: { tier: 'deep', input: 10000, output: 3000 },
+  week: { tier: 'deep', input: 10000, output: 3000, batch: true }, // half price: the review waits for the batch API
   races: { tier: 'main', input: 20000, output: 6000, searches: 4 },
 };
-export function estimateMonthly(m = models(), level = 'typical') {
+// pid: whose models these are. A custom endpoint has no web search (no race finder) and no batch API.
+export function estimateMonthly(m = models(), level = 'typical', pid = provider()) {
   const u = USAGE[level];
   let usd = 0; const missing = new Set();
   for (const [k, a] of Object.entries(PER_ACTION)) {
+    if (a.searches && pid === 'custom') continue;
     const model = m[a.tier] || m.main;
-    const c = costOf(model, a);
+    const c = costOf(model, { ...a, batch: a.batch && pid !== 'custom' });
     if (c == null) missing.add(model); else usd += c * (u[a.share || k] || 0) * (a.times || 1);
   }
   return { usd: round(usd, 2), missing: [...missing] };
@@ -167,12 +201,26 @@ export function spend() {
   recs.filter((r) => r.date.startsWith(month)).forEach((r) => { byPurpose[r.purpose] = round((byPurpose[r.purpose] || 0) + (r.costUsd || 0), 4); });
   const unpriced = recs.filter((r) => r.date.startsWith(month) && r.costUsd == null);
   return { today: s((r) => r.date === t), month: s((r) => r.date.startsWith(month)), total: s(() => true), calls: recs.length, monthCalls: recs.filter((r) => r.date.startsWith(month)).length,
-    byPurpose, budget: store.prefs().aiBudgetUsd || null, unpriced: unpriced.length, unpricedModels: [...new Set(unpriced.map((r) => r.model))] };
+    byPurpose, budget: store.prefs().aiBudgetUsd || null, unpriced: unpriced.length, unpricedModels: [...new Set(unpriced.map((r) => r.model))],
+    cache: cacheStats(recs.filter((r) => r.date.startsWith(month))) };
 }
 
-async function recordUsage(purpose, pid, model, u, tier = null) {
-  const c = costOf(model, u);
-  await store.put({ kind: 'ai', date: today(), time: hhmm(), purpose, provider: pid, model, ...(tier ? { tier } : {}),
+// Prompt caching at work: the share of prompt tokens read from cache, and what that saved after the
+// cache-write premium (Claude bills writes at 1.25×). Zero reads across many calls means something
+// in the prompt prefix changes every time: tools/ai-eval.mjs has a probe for it.
+export function cacheStats(recs) {
+  let input = 0, read = 0, saved = 0;
+  for (const r of recs) {
+    input += r.input || 0; read += r.cacheRead || 0;
+    const p = priceOf(r.model);
+    if (p) saved += ((r.cacheRead || 0) * (p.in - p.cacheRead) - (r.cacheWrite || 0) * p.in * 0.25) / 1e6;
+  }
+  return { readShare: input + read ? read / (input + read) : 0, savedUsd: round(saved, 4), calls: recs.length };
+}
+
+async function recordUsage(purpose, pid, model, u, tier = null, batch = false) {
+  const c = costOf(model, { ...u, batch });
+  await store.put({ kind: 'ai', date: today(), time: hhmm(), purpose, provider: pid, model, ...(tier ? { tier } : {}), ...(batch ? { batch: true } : {}),
     input: u.input || 0, output: u.output || 0, cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0, searches: u.searches || 0, costUsd: c == null ? null : round(c, 5) });
   return c || 0;
 }
@@ -184,31 +232,73 @@ function checkBudget() {
 
 // ---------- one model turn ----------
 // tier: 'quick', 'main' or 'deep' (see TIERS).
-export async function turn({ tier = 'main', purpose, system = [], messages, tools, schema, webSearch, maxTokens, effort }) {
-  if (!TIERS[tier]) tier = 'main';
+function prepare(tier, system) {
   const pid = provider();
   const key = apiKey();
   if (!key) throw new AiError('no_key', 'Add an AI key (Claude, OpenAI or Gemini) in Settings → AI coach to use this.');
   checkBudget();
   const ms = models(pid);
-  const model = ms[tier] || ms.main;
   const lang = i18n.current();
   if (lang !== 'en') system = [...system, `Write everything the person reads (replies, notes, explanations, summaries) in ${i18n.label(lang)} (language code ${lang}). Keep JSON keys, ids, enum values and units exactly as specified.`];
-  const r = await adapter(pid).turn({ key, model, system, messages, tools, schema, webSearch, maxTokens, effort });
+  return { pid, key, model: ms[tier] || ms.main, system, base: pid === 'custom' ? customConfig()?.base : undefined };
+}
+export async function turn({ tier = 'main', purpose, system = [], messages, tools, schema, webSearch, maxTokens, effort }) {
+  if (!TIERS[tier]) tier = 'main';
+  const { pid, key, model, system: sys, base } = prepare(tier, system);
+  system = sys;
+  const r = await adapter(pid).turn({ key, base, model, system, messages, tools, schema, webSearch, maxTokens, effort });
   r.costUsd = await recordUsage(purpose, pid, r.model || model, r.usage, tier);
   r.tier = tier;
   r.provider = pid;
   if (r.stop === 'refusal') throw new AiError('refusal', 'The AI declined this request.');
   return r;
 }
+// ---------- jobs that can wait: half price through the batch API ----------
+// One request goes to the AI company's batch queue (usually done within the hour, at most a day)
+// and is collected the next time the app checks (on open, or when you ask). The queue is kept on
+// this device only (settings, not synced): the key that submitted a job is needed to collect it.
+const jobs = () => store.local('aiJobs') || [];
+export const pendingJobs = (purpose) => jobs().filter((j) => !purpose || j.purpose === purpose);
+export async function submitJob({ tier = 'main', purpose, system = [], messages, maxTokens = 8000, effort, ref = null }) {
+  const p = prepare(tier, system);
+  if (!canBatch(p.pid)) throw new AiError('unsupported', 'Half price needs a Claude, OpenAI or Gemini key.');
+  const id = `${purpose}-${Date.now().toString(36)}`;
+  const { batchId } = await adapter(p.pid).batchSubmit({ key: p.key, model: p.model, system: p.system, messages, maxTokens, effort, id });
+  const job = { id, purpose, provider: p.pid, model: p.model, tier, batchId, at: nowIso(), ref };
+  store.setLocal('aiJobs', [...jobs(), job]);
+  return job;
+}
+// Checks every queued job; returns the finished ones ({ job, text, costUsd }) and the failed ones.
+// A job still waiting after 26 hours is dropped as failed (batches end within 24).
+export async function checkJobs() {
+  const done = [], failed = [];
+  const k = keys();
+  for (const job of jobs()) {
+    if (!k[job.provider] || !canBatch(job.provider)) continue;
+    let r;
+    try { r = await adapter(job.provider).batchCheck({ key: k[job.provider], batchId: job.batchId, id: job.id, model: job.model }); }
+    catch (e) { if (e.code === 'network' || e.code === 'rate') continue; r = { state: 'failed', error: e.message }; }
+    if (r.state === 'pending' && Date.now() - Date.parse(job.at) < 26 * 3600e3) continue;
+    store.setLocal('aiJobs', jobs().filter((x) => x.id !== job.id));
+    if (r.state === 'done') {
+      const costUsd = await recordUsage(job.purpose, job.provider, r.model || job.model, r.usage, job.tier, true);
+      done.push({ job, text: r.text, costUsd });
+    } else failed.push({ job, error: r.error || 'timed out' });
+  }
+  return { done, failed };
+}
+
 // Message builders in the active provider's format.
 export const userMsg = (parts) => adapter(provider()).user(typeof parts === 'string' ? [{ type: 'text', text: parts }] : parts);
 export const textMsg = (role, text) => adapter(provider()).text(role, text);
 export const toolResultMsgs = (results) => adapter(provider()).toolResults(results);
 
-function json(r) {
+export function readJson(r) {
   const t = r.text.replace(/^```(?:json)?\s*|\s*```$/g, '');
-  try { return JSON.parse(t); } catch { throw new AiError('parse', 'The AI’s answer couldn’t be read. Try again.'); }
+  try { return JSON.parse(t); } catch { /* some models add words around the JSON */ }
+  const m = t.match(/\{[\s\S]*\}/);
+  try { if (m) return JSON.parse(m[0]); } catch { /* fall through */ }
+  throw new AiError('parse', 'The AI’s answer couldn’t be read. Try again.');
 }
 
 // ---------- food parsing ----------
@@ -237,7 +327,7 @@ probiotic = true only for foods with live cultures (yogurt, curd, kefir, culture
 Restaurant meals: assume generous portions and cooking oil. Be honest: low confidence when unsure. assumptions: one short sentence about portions you assumed. question: one short clarifying question only if it would change calories by >150, else "".`,
       `Personal food library (id | name | serving | macros):\n${lib || '(empty)'}`],
     messages: [userMsg(parts)] });
-  return { ...json(r), costUsd: r.costUsd, model: r.model };
+  return { ...readJson(r), costUsd: r.costUsd, model: r.model };
 }
 
 // ---------- a health condition that isn't on the list ----------
@@ -270,7 +360,7 @@ Daily check-in items (choose 0-2 that would actually change a day's training): $
 Listed conditions (id | name). If the description is the same thing as one of these, set matchId to its id:
 ${conditions}`],
     messages: [userMsg(`My condition, in my words: ${String(text).slice(0, 600)}`)] });
-  return { ...json(r), costUsd: r.costUsd };
+  return { ...readJson(r), costUsd: r.costUsd };
 }
 
 // ---------- nutrition label from a photo ----------
@@ -284,7 +374,7 @@ export async function readLabel(image) {
     system: ['You read nutrition facts labels.'],
     messages: [userMsg([{ type: 'image', mediaType: image.mediaType, data: image.data },
       { type: 'text', text: 'Read this nutrition facts label (and ingredients/allergen text if visible). Return values PER SERVING exactly as printed. name: product name if visible, else a short description. probiotic: true only if it says live and active cultures. contains: allergens and animal ingredients present.' }])] });
-  return { ...json(r), costUsd: r.costUsd };
+  return { ...readJson(r), costUsd: r.costUsd };
 }
 
 // ---------- race finder (web search) ----------

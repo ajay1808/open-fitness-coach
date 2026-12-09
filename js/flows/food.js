@@ -9,6 +9,7 @@ import { DIET_PATTERNS } from '../data/foods.js';
 import { itemTotals } from '../engine/nutrition.js';
 import { ingredients } from '../engine/mealplan.js';
 import { MEAL_BY_ID } from '../data/meals.js';
+import { matchMeal } from '../engine/foodmatch.js';
 import { askConsent } from '../privacy.js';
 import { html, raw, icon, sheet, toast, busy, seg, bindSegs, segVal, round, loadScript, $, $$, usd, confirmSheet } from '../ui.js';
 
@@ -38,25 +39,31 @@ export function searchFoods(q, limit = 30) {
   return scored.slice(0, limit).map((x) => ({ ...x.f, excluded: x.excluded }));
 }
 
-const WORDNUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5, couple: 2, few: 3 };
-const QTY_RE = /^(\d+(?:\.\d+)?|\d+\/\d+|½|¼|a|an|one|two|three|four|five|six|half|couple(?: of)?|few)\s*(?:x\s*)?(?:(?:cups?|bowls?|pieces?|pcs|servings?|scoops?|slices?|plates?|glass(?:es)?|katoris?)\s+)?(?:of\s+)?(.+)$/i;
-// Local, free parser: "2 rotis, dal and a cup of curd" → library matches.
-export function parseLocal(text) {
-  const parts = String(text).split(/,|;|\n|\+|\band\b|\bwith\b|&/i).map((s) => s.trim()).filter(Boolean);
-  const items = [], unmatched = [];
-  for (const part of parts) {
-    let qty = 1, name = part;
-    const m = part.match(QTY_RE);
-    if (m) {
-      const q = m[1].toLowerCase().replace(' of', '');
-      qty = q.includes('/') ? Number(q.split('/')[0]) / Number(q.split('/')[1]) : q === '½' ? 0.5 : q === '¼' ? 0.25 : WORDNUM[q] ?? Number(q);
-      name = m[2];
-    }
-    const hit = searchFoods(name, 1)[0];
-    if (hit && !hit.excluded) items.push({ ...perServing(hit), servings: qty, confidence: hit.personal ? 'high' : 'medium' });
-    else unmatched.push(part);
-  }
-  return { items, unmatched };
+// Local, free parser: "2 rotis, dal and a cup of curd" → library matches (engine/foodmatch.js).
+// partial: also offer weaker matches (no AI key: better than nothing, and the review sheet shows them).
+export function parseLocal(text, { partial = true } = {}) {
+  const diet = app.profile()?.diet;
+  const out = new Set([...(DIET_PATTERNS[diet?.pattern]?.excludes || []), ...(diet?.allergies || [])]);
+  const recent = new Set(app.recentFoods(20).map((i) => i.foodId));
+  const pantry = app.pantryStatusMap();
+  const r = matchMeal(text, app.libraryList().filter((f) => !f.excluded), {
+    partial, excluded: (f) => (f.contains || []).some((c) => out.has(c)),
+    bonus: (f) => (f.personal ? 0.3 : 0) + (recent.has(f.id) ? 0.2 : 0) + (pantry[f.id] === 'have' || pantry[f.id] === 'low' ? 0.1 : 0) });
+  return { items: r.items.map((x) => ({ ...perServing(x.food), servings: x.qty, confidence: x.confidence })), unmatched: r.unmatched, confident: r.confident };
+}
+
+// Meals you've confirmed after an AI estimate, by what you typed: the same words next time skip
+// the AI (free and instant) and come back the way you saved them. On this device only, newest 150.
+const parseKey = (text) => `${norm(text)}|${app.profile()?.diet?.pattern || ''}`;
+const parseCache = () => store.local('parseCache') || {};
+function cachedParse(text) {
+  const hit = parseCache()[parseKey(text)];
+  return hit && Date.now() - Date.parse(hit.at) < 180 * 864e5 ? hit : null;
+}
+function rememberParse(text, list) {
+  const all = { ...parseCache(), [parseKey(text)]: { at: new Date().toISOString(), items: list.map(({ name, foodId, serving, servings, base, probiotic, tags, source }) => ({ name, foodId, serving, servings, base, probiotic, tags, source })) } };
+  const keep = Object.entries(all).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 150);
+  store.setLocal('parseCache', Object.fromEntries(keep));
 }
 
 const perServing = (f) => ({ name: f.name, foodId: f.id, serving: f.serving, base: Object.fromEntries(MACRO_KEYS.map((k) => [k, f[k] || 0])), probiotic: !!f.probiotic, tags: f.tags || [], source: f.personal ? 'personal' : 'library' });
@@ -65,6 +72,13 @@ const scaled = (it) => ({ name: it.name, foodId: it.foodId || null, servings: it
 // ---------- quick log entry point ----------
 export async function quickLog({ text = '', files = [], date = today(), slot = null, btn = null }) {
   if (!text.trim() && !files.length) return;
+  if (ai.hasKey() && !files.length) {
+    // Everything matched your foods, or you've logged these exact words before: no AI call.
+    const local = parseLocal(text, { partial: false });
+    if (local.confident && !local.unmatched.length) return reviewSheet({ date, slot, text, items: local.items, via: 'local' });
+    const hit = cachedParse(text);
+    if (hit) return reviewSheet({ date, slot, text, items: hit.items, via: 'cache' });
+  }
   if (ai.hasKey()) {
     return busy(btn, async () => {
       const images = await Promise.all(files.map((f) => ai.imageToBase64(f)));
@@ -77,7 +91,7 @@ export async function quickLog({ text = '', files = [], date = today(), slot = n
         return { name: i.name, foodId: L ? L.id : null, serving: L ? L.serving : i.serving, servings: sv,
           base: Object.fromEntries(MACRO_KEYS.map((k) => [k, L ? L[k] || 0 : (i[k] || 0) / sv])), probiotic: L ? !!L.probiotic : i.probiotic, tags: i.tags || [], source: L ? 'library' : 'ai', confidence: i.confidence };
       });
-      return reviewSheet({ date, slot, text, items, note: r.assumptions, question: r.question, costUsd: r.costUsd, files });
+      return reviewSheet({ date, slot, text, items, note: r.assumptions, question: r.question, costUsd: r.costUsd, files, remember: !files.length && !r.question });
     }, 'Estimating…');
   }
   if (files.length) { toast('Photo logging needs the AI coach: add an API key in Settings. Search instead:'); return searchSheet({ date, slot, query: text }); }
@@ -87,7 +101,7 @@ export async function quickLog({ text = '', files = [], date = today(), slot = n
 }
 
 // ---------- review & save ----------
-export function reviewSheet({ date, slot, text = '', items, note = '', question = '', costUsd = null, unmatched = [], files = [], mealId = null, time = null }) {
+export function reviewSheet({ date, slot, text = '', items, note = '', question = '', costUsd = null, unmatched = [], files = [], mealId = null, time = null, via = null, remember = false }) {
   let list = items.map((x) => ({ ...x }));
   let saveMine = false;
   const body = () => {
@@ -111,7 +125,7 @@ export function reviewSheet({ date, slot, text = '', items, note = '', question 
         <div class="stat"><span class="v">${round(tot.protein)}<small> g</small></span><span class="l">protein</span></div>
         <div class="stat"><span class="v">${round(tot.fiber, 1)}<small> g</small></span><span class="l">fiber</span></div></div></div>
       ${note ? html`<p class="small muted" style="margin-top:8px">Assumed: ${note}</p>` : ''}
-      ${costUsd != null ? html`<p class="small muted">AI estimate · ${usd(costUsd)}</p>` : ''}
+      ${costUsd != null ? html`<p class="small muted">AI estimate · ${usd(costUsd)}</p>` : via === 'local' ? html`<p class="small muted">Matched to your foods: no AI needed.</p>` : via === 'cache' ? html`<p class="small muted">Same as last time you logged this: no AI needed. Adjust anything that’s different today.</p>` : ''}
       <div class="stack" style="margin-top:12px">
         ${seg('slot', SLOTS, slot || app.guessSlot(time || hhmm()))}
         <div class="grid2"><label class="field">Date<input type="date" id="m-date" value="${date}"></label><label class="field">Time<input type="time" id="m-time" value="${time || (date === today() ? hhmm() : '12:00')}"></label></div>
@@ -144,7 +158,10 @@ export function reviewSheet({ date, slot, text = '', items, note = '', question 
           const itemsOut = list.map(scaled);
           if (saveMine) for (const it of list.filter((x) => x.source === 'ai')) await saveFood({ name: it.name, serving: `${it.serving}`, ...it.base, probiotic: it.probiotic, tags: it.tags, source: 'ai-estimate' });
           if (mealId) { const prev = store.get(mealId); await store.put({ ...prev, date, time, slot, items: itemsOut, totals: itemTotals(itemsOut) }); toast('Meal updated'); }
-          else { await app.logMeal({ date, time, slot, items: itemsOut, text, source: costUsd != null ? 'ai' : 'manual' }); toast(`Logged ${round(itemTotals(itemsOut).kcal)} kcal · ${round(itemTotals(itemsOut).protein)} g protein`); }
+          else {
+            if (remember || via === 'cache') rememberParse(text, list);
+            await app.logMeal({ date, time, slot, items: itemsOut, text, source: costUsd != null || via === 'cache' ? 'ai' : 'manual' }); toast(`Logged ${round(itemTotals(itemsOut).kcal)} kcal · ${round(itemTotals(itemsOut).protein)} g protein`);
+          }
           s.close();
         }
       };

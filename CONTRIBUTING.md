@@ -58,6 +58,7 @@ Open an issue first for bigger changes so we can agree on the approach.
 node tools/build-shell.mjs   # after adding, renaming or removing files under js/, css/ or fonts/
 node tools/selftest.mjs      # must pass
 node tools/i18n-check.mjs    # after changing a dictionary in js/i18n/
+node tools/ai-eval.mjs --dry # after changing AI prompts or routing; run it for real with OFC_AI_KEY set
 ```
 
 Then try your change in the app (`npm run serve`, open http://localhost:5173) on a narrow phone-sized window and in dark mode.

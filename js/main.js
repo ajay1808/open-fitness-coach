@@ -150,6 +150,8 @@ async function boot() {
   maintainPlan().catch((e) => console.error(e));
   devicesOnOpen();
   backupOnOpen();
+  aiJobsOnOpen();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') aiJobsOnOpen({ resume: true }); });
   if ('serviceWorker' in navigator && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
@@ -164,6 +166,19 @@ async function devicesOnOpen() {
     const r = await dev.autoSyncDevices();
     if (r && r.added + r.merged > 0) toast(`${r.added + r.merged} new activit${r.added + r.merged === 1 ? 'y' : 'ies'} from intervals.icu`);
   } catch (e) { console.warn(e); }
+}
+
+// Half-price AI jobs (the weekly review): collect what's ready, and queue Monday's review if that's on.
+let jobsChecked = 0;
+async function aiJobsOnOpen({ resume = false } = {}) {
+  if (resume && Date.now() - jobsChecked < 5 * 60e3) return;
+  jobsChecked = Date.now();
+  try {
+    const ai = await import('./ai.js');
+    if (!ai.hasKey() || (resume && !ai.pendingJobs().length)) return;
+    const got = await (await import('./flows/review.js')).onOpen();
+    if (got?.done) toast('Your coach’s weekly review is ready in Progress.', { ms: 6000 });
+  } catch (e) { console.warn('ai jobs', e); }
 }
 
 // Daily backup to the folder the user picked (computers), only if the browser still allows it.

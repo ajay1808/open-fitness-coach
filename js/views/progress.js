@@ -12,8 +12,9 @@ import { formWord } from '../engine/load.js';
 import { insightCard, insightClick, expenditureCard, expenditureChange } from '../flows/insights.js';
 import { riskCard, riskClick } from '../flows/gear.js';
 import { reportCardHtml, streakStrip } from '../flows/weekcard-ui.js';
+import * as rv from '../flows/review.js';
 import { EX_BY_ID } from '../data/exercises.js';
-import { html, icon, msgList, round, U, lineChart, barChart, legend, seg, bindSegs, busy, usd, $ } from '../ui.js';
+import { html, icon, msgList, round, U, lineChart, barChart, legend, seg, bindSegs, busy, usd, toast, $ } from '../ui.js';
 
 export const title = 'Progress';
 const RANGES = [['28', '4 wk'], ['84', '12 wk'], ['182', '6 mo'], ['3650', 'All']];
@@ -33,6 +34,17 @@ function plannedKm(s, easyPace) {
   return 0;
 }
 
+// The coach's written take on the week: shown, being written (half price), or the two buttons.
+function reviewBox(end) {
+  const narrative = rv.latestReview(end);
+  const waiting = narrative ? null : rv.pendingReview();
+  return html`<div id="rv-box">${narrative ? html`<div class="msg info" style="margin-top:10px;white-space:pre-wrap">${icon('sparkles', 18)}<div>${narrative.date !== end ? html`<span class="small muted">Week to ${fmtDate(narrative.date, 'md')}</span>
+` : ''}${narrative.text}</div></div>`
+    : waiting ? html`<div class="row wrap" style="margin-top:10px;gap:8px"><span class="small muted grow">Your coach is writing the review at half price. It usually arrives within the hour and shows up here.</span><button class="btn sm ghost" data-act="narrative-check" type="button">Check now</button></div>`
+    : ai.hasKey() && ai.canBatch() ? html`<div class="row wrap" style="margin-top:10px;gap:8px"><button class="btn sm" data-act="narrative-later" type="button">${icon('sparkles', 16)} Coach’s take (half price, within the hour)</button><button class="btn sm ghost" data-act="narrative" type="button">Now (full price)</button></div>`
+    : ai.hasKey() ? html`<button class="btn sm" data-act="narrative" type="button" style="margin-top:10px">${icon('sparkles', 16)} Coach’s take on this week</button>` : ''}</div>`;
+}
+
 export function render(params) {
   const days = Number(params.r || 84);
   const D = data(days);
@@ -47,7 +59,6 @@ export function render(params) {
   const h = app.history();
   const pred = race && h.vdot ? predictTime(h.vdot, race.distanceKm * 1000) : null;
   const rev = weeklyReview({ end: addDays(D.t, -1), meals: store.between('meal', addDays(D.t, -14), D.t), workouts: D.workouts, metrics: D.metrics, plan: store.between('plan', addDays(D.t, -14), D.t), targetsFor: app.targetsFor, race, vdotNow: h.vdot, since: app.profile()?.startDate });
-  const narrative = store.get(`review-${rev.end}`);
   const lastMon = addDays(mondayOf(D.t), -7);
   const card = app.reportCardFor(lastMon), prevCard = app.reportCardFor(addDays(lastMon, -7)), thisCard = app.reportCardFor(mondayOf(D.t));
   const exIds = [...new Set(D.workouts.flatMap((w) => (w.sets || []).filter((s) => s.sets?.some((x) => x.kg)).map((s) => s.exId)))];
@@ -70,7 +81,7 @@ export function render(params) {
   <details class="card flat" style="margin-top:10px"><summary class="row" style="cursor:pointer"><b class="grow">Last 7 days in detail</b>${icon('right', 16)}</summary>
     <div class="small muted" style="margin:8px 0">${fmtDate(rev.start, 'md')} – ${fmtDate(rev.end, 'md')}</div>
     ${msgList(rev.messages)}
-    ${narrative ? html`<div class="msg info" style="margin-top:10px;white-space:pre-wrap">${icon('sparkles', 18)}<div>${narrative.text}</div></div>` : ai.hasKey() ? html`<button class="btn sm" data-act="narrative" type="button" style="margin-top:10px">${icon('sparkles', 16)} Coach’s take on this week</button>` : ''}
+    ${reviewBox(rev.end)}
   </details>
 
   ${learnedSection()}
@@ -247,13 +258,18 @@ export function bind(root, params) {
   root.onclick = async (e) => {
     if (await insightClick(e)) return;
     if (await riskClick(e)) return;
-    const b = e.target.closest('[data-act=narrative]'); if (!b) return;
-    await busy(b, async () => {
-      const rev = weeklyReview({ end: addDays(D.t, -1), meals: store.between('meal', addDays(D.t, -14), D.t), workouts: D.workouts, metrics: D.metrics, plan: store.between('plan', addDays(D.t, -14), D.t), targetsFor: app.targetsFor, race: app.goalRace(), vdotNow: app.history().vdot, since: app.profile()?.startDate });
-      const { perDay, ...slim } = rev;
-      const r = await ai.reviewNarrative({ ...slim, days: perDay.map((d) => ({ date: d.date, logged: d.logged, kcal: round(d.totals.kcal), protein: round(d.totals.protein), fiber: round(d.totals.fiber) })) }, app.aiContext());
-      await store.put({ id: `review-${rev.end}`, kind: 'review', date: rev.end, text: r.text, costUsd: r.costUsd });
-    }, 'Writing…');
+    const b = e.target.closest('[data-act^=narrative]'); if (!b) return;
+    const end = addDays(D.t, -1);
+    const redrawReview = () => { const box = $('#rv-box', root); if (box) box.outerHTML = String(reviewBox(end)); };
+    if (b.dataset.act === 'narrative') await busy(b, () => rv.writeNow(end), 'Writing…');
+    else if (b.dataset.act === 'narrative-later') {
+      await busy(b, async () => {
+        try { await rv.writeLater(end); toast('Queued at half price: it shows up here when it’s ready.'); redrawReview(); }
+        catch (e) { toast(`Couldn’t queue it at half price (${e.message}). Use “Now” instead.`, { ms: 7000 }); }
+      }, 'Queuing…');
+    } else if (b.dataset.act === 'narrative-check') {
+      await busy(b, async () => { const r = await rv.collect(); if (r.failed) toast('The half-price review didn’t come back. Write it now instead.', { ms: 6000 }); else if (!r.done) toast('Not ready yet.'); redrawReview(); }, 'Checking…');
+    }
   };
 }
 export { usd, diffDays };

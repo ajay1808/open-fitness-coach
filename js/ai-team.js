@@ -14,7 +14,7 @@
 // Works the same with Claude, OpenAI or Gemini keys (ai-providers.js). The safety rules (guardrails,
 // medicines, red flags, never prescribing blocked movements) are in every member's instructions,
 // and the app re-checks anything a member changes (e.g. the week shape in engine/week.js).
-import { turn, userMsg, textMsg, toolResultMsgs, AiError } from './ai.js';
+import { turn, submitJob, userMsg, textMsg, toolResultMsgs, readJson, AiError } from './ai.js';
 import { RUN_KINDS } from './engine/sessions.js';
 import { WORKOUTS } from './data/activities.js';
 import { today } from './lib/dates.js';
@@ -77,7 +77,7 @@ export const TEAM = {
     context: (c) => ({ profile: pick(c.profile, ['bodyGoal', 'focus', 'birthYear', 'schedule', 'sports', 'equipment', 'guardrails', 'medications', 'fitness', 'sessionMin']), week: c.week, goalRace: c.goalRace, races: c.races, events: c.events, planNext14: c.planNext14, planWarnings: c.planWarnings, recentWorkouts: c.last14?.workouts }) },
   nutrition: { name: 'Nutritionist', tier: 'main', tools: ['get_data', 'meal_ideas', 'set_targets'],
     role: 'You are the nutritionist. You look at what the user ate against their targets and suggest specific, simple next meals that fit their diet, allergies and pantry. Prefer meal_ideas over inventing recipes. Context.expenditure is what the user really burns, learned from food logs and weigh-ins: use it to judge whether targets fit, and mention the adaptive target in Progress when the formula is clearly off. Give numbers (kcal, protein, fiber). When something has to be bought, name which of their stores (context.shopping, main store first) is likely to have it, using foods and pack sizes common in their region.',
-    context: (c) => ({ profile: pick(c.profile, ['bodyGoal', 'diet', 'targets', 'weightKg', 'medications']), weightKgNow: c.weightKgNow, targetsToday: c.targetsToday, meals: c.last14?.meals, planNext14: c.planNext14?.slice(0, 3), shopping: c.shopping }) },
+    context: (c) => ({ profile: pick(c.profile, ['bodyGoal', 'diet', 'targets', 'weightKg', 'medications']), weightKgNow: c.weightKgNow, targetsToday: c.targetsToday, expenditure: c.expenditure, ...mealsBrief(c.last14?.meals), planNext14: c.planNext14?.slice(0, 3), shopping: c.shopping }) },
   logger: { name: 'Logger', tier: 'quick', tools: ['get_data', 'log_meal', 'log_workout', 'log_checkin'],
     role: 'You are the logger. Turn what the user says into log entries with the tools: meals (estimate each item from typical US values; say when an estimate is rough), workouts and check-ins. Use today’s date unless they say otherwise. Reply with one line per thing logged.',
     context: (c) => ({ today: today(), units: c.profile?.units, diet: c.profile?.diet?.pattern, plannedToday: c.planNext14?.filter((s) => s.date === today()) }) },
@@ -93,6 +93,18 @@ const LEAD = `You are the lead coach in Open Fitness Coach, an app for training,
 ${Object.entries(TEAM).map(([id, m]) => `- ${id}: ${m.name}. ${m.role.split('. ')[0].replace('You are the ', 'The ')}.`).join('\n')}
 Hand any job that reads or changes plan, food or log data, and any question that needs judgement about their training, food or health, to the right specialist with ask_team, with a clear, self-contained task (they don't see this conversation). Several specialists can work on one message (e.g. logger, then nutritionist). Set depth "deep" only for injuries or pain that changes training, switching the goal race, or replanning several weeks; "normal" otherwise. Answer greetings and simple app questions yourself. Then reply to the user in a few short sentences: what was done, and the next step.`;
 
+// Two weeks of food as one line a day, and what was eaten only for the last three days: enough to
+// judge trends and suggest the next meal at a fraction of the tokens (get_data has the rest).
+function mealsBrief(meals = []) {
+  const days = {};
+  for (const m of meals) {
+    const d = (days[m.date] ||= { date: m.date, meals: 0, kcal: 0, protein: 0, fiber: 0 });
+    d.meals++; d.kcal += m.totals?.kcal || 0; d.protein += m.totals?.protein || 0; d.fiber += m.totals?.fiber || 0;
+  }
+  const list = Object.values(days).sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({ ...d, kcal: Math.round(d.kcal), protein: Math.round(d.protein), fiber: Math.round(d.fiber) }));
+  const from = list.length ? list.slice(-3)[0].date : '';
+  return { dailyTotals14: list, mealsLast3Days: meals.filter((m) => m.date >= from).map((m) => ({ date: m.date, slot: m.slot, text: m.text, kcal: Math.round(m.totals?.kcal || 0), protein: Math.round(m.totals?.protein || 0) })) };
+}
 const pick = (o = {}, ks) => Object.fromEntries(ks.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const tool = (name) => ({ name, description: TOOLS[name].description, schema: TOOLS[name].schema });
 const ASK_TEAM = { name: 'ask_team', description: 'Give one specialist a job. Returns their report.',
@@ -102,33 +114,48 @@ const ASK_TEAM = { name: 'ask_team', description: 'Give one specialist a job. Re
 // One clear job goes straight to that specialist; anything mixed, vague or conversational ("yes, do
 // it") goes to the lead coach. deep: injuries, race changes and big replans get the deep model.
 const Q = /\?|^(what|how|why|should|can|could|would|is|are|do|does|any|suggest|recommend|give|help|which|when|where)\b/;
+const TRAIN = /\b(run|runs|running|jog|workouts?|sessions?|training|strength|gym|swim|ride|bike|mobility|yoga|lift|lifting|tempo|intervals|long one)\b/;
+const DAY = /\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b/;
+const WHEN = /\b(this week|next week|tomorrow|tonight|weekend|today)\b/;
+const FOODWORD = /\b(ate|eaten|drank|breakfast|lunch|dinner|snack|meal|food|coffee|tea|shake|smoothie)\b/;
+const HEALTH = /\b(hurts?|pain|painful|sore|injur|sick|ill|fever|cold|flu|knee|ankle|shin|hip|scar|wound|tired|exhausted|fatigue|recovery|hrv|dizz|faint|medic|ibuprofen|paracetamol|tylenol|pill|dose|prescri)/;
 export function routeMessage(text = '') {
   const t = text.toLowerCase().trim();
   const question = Q.test(t);
+  const health = HEALTH.test(t);
   const hits = new Set();
-  if (!question && /\b(ate|had|eaten|drank|breakfast|lunch|dinner|snack|slept|weigh(ed)?|weight was|logged?)\b/.test(t)) hits.add('logger');
+  // "I had chest pain" is a symptom, not a meal: with health words, only food words make it a log.
+  if (!question && /\b(ate|had|eaten|drank|breakfast|lunch|dinner|snack|slept|weigh(ed)?|weight was|logged?)\b/.test(t) && (!health || FOODWORD.test(t) || /\b(slept|weigh)/.test(t))) hits.add('logger');
   if (!question && /\b(ran|walked|swam|rode|cycled|biked|rowed|lifted|did|finished)\b/.test(t) && /\b(\d+(\.\d+)?\s?(k|km|mi|miles?|min|mins|minutes?|m|laps|hours?|h)|workout|strength|session|yoga|pilates|class|run|swim|ride)\b/.test(t)) hits.add('logger');
-  if (/\b(move|moved|skip|swap|replace|reschedule|switch|travel|travelling|traveling|trip|away|vacation|holiday|busy|instead|rest day|my plan|this week|next week|tomorrow|tonight|weekend|can'?t (run|train|make it))\b/.test(t)) hits.add('planner');
+  if (/\b(move|moved|skip|swap|replace|reschedule|switch|travel|travelling|traveling|trip|away|vacation|holiday|busy|instead|rest day|my plan|ski|skiing|hiking|wedding|party|conference|can'?t (run|train|make it))\b/.test(t)
+    || (TRAIN.test(t) && /\b(add|schedule|put|have|be)\b/.test(t) && (DAY.test(t) || WHEN.test(t)))) hits.add('planner');
   if (question && /\b(eat|eating|meal|food|protein|calorie|kcal|carb|fiber|fibre|hungry|recipe|cook|grocer|snack|breakfast|lunch|dinner|pantry|macro)/.test(t)) hits.add('nutrition');
-  if (/\b(hurts?|pain|painful|sore|injur|sick|ill|fever|cold|flu|knee|ankle|shin|hip|scar|wound|tired|exhausted|fatigue|recovery|hrv)/.test(t)) hits.add('recovery');
+  if (health) hits.add('recovery');
   if (/\b(race|races|marathon|half|10k|5k)\b/.test(t) && /\b(find|search|near|looking for|sign up|register|options)\b/.test(t)) hits.add('scout');
-  const deep = /\b(injur|replan|re-plan|whole plan|switch (my )?(a |goal )?race|change (my )?(goal|race)|drop out|defer|stress fracture|surgeon|doctor|physio)/.test(t) || (hits.has('recovery') && hits.has('planner')) || t.length > 600;
+  const deep = /\b(injur|replan|re-plan|whole plan|switch (my )?(a |goal )?race|change (my )?(goal|race)|drop out|defer|stress fracture|surgeon|doctor|physio|chest pain|dizz|faint|short(ness)? of breath|blacked out)/.test(t) || (hits.has('recovery') && hits.has('planner')) || t.length > 600;
   // A race decision with health in it needs both the planner and recovery: the lead coordinates.
   const member = hits.size === 1 && !(deep && /\brace\b/.test(t)) ? [...hits][0] : null;
   return { member, hits: [...hits], deep };
 }
 
+// Knobs the AI eval (tools/ai-eval.mjs) turns to compare quality and cost. routedEffort: reasoning
+// effort when a message goes straight to one specialist (a single clear job needs little thinking;
+// health questions keep more). escalate: a quick-model job that fails (a tool error with nothing
+// done, or no answer) runs once more on the main model.
+export const TUNING = { routedEffort: { logger: 'low', planner: 'low', nutrition: 'low', scout: 'low', recovery: 'medium' }, escalate: true };
+
 // ---------- the loop every member runs ----------
 const EFFORT = { quick: 'low', main: 'medium', deep: 'high' };
-async function runAgent({ system, tools, messages, handlers, onStep, purpose, tier, maxTurns = 6, who, used }) {
-  let cost = 0, text = '';
+const READS = new Set(['get_data', 'meal_ideas', 'search_races']);
+async function runAgent({ system, tools, messages, handlers, onStep, purpose, tier, maxTurns = 6, who, used, effort }) {
+  let cost = 0, text = '', errors = 0, writes = 0, cut = false;
   for (let i = 0; i < maxTurns; i++) {
-    const r = await turn({ tier, purpose, system, messages, tools, maxTokens: 12000, effort: EFFORT[tier] || 'medium' });
+    const r = await turn({ tier, purpose, system, messages, tools, maxTokens: 12000, effort: effort || EFFORT[tier] || 'medium' });
     cost += r.costUsd;
     used?.add(r.model);
     messages.push(...r.native);
     if (r.text) text = r.text;
-    if (r.stop === 'max') { text += '\n(Cut off: ask a narrower question.)'; break; }
+    if (r.stop === 'max') { text += '\n(Cut off: ask a narrower question.)'; cut = true; break; }
     if (r.stop !== 'tool' || !r.toolCalls.length) break;
     const results = [];
     for (const c of r.toolCalls) {
@@ -137,30 +164,40 @@ async function runAgent({ system, tools, messages, handlers, onStep, purpose, ti
         const h = handlers[c.name];
         if (!h) throw new Error(`Unknown tool ${c.name}`);
         const out = await h(c.input);
+        if (!READS.has(c.name)) writes++;
         content = JSON.stringify(out ?? { ok: true }).slice(0, 20000);
         onStep?.({ type: 'tool', who, name: c.name, input: c.input, output: out });
-      } catch (e) { content = e.message; isError = true; onStep?.({ type: 'tool', who, name: c.name, input: c.input, error: e.message }); }
+      } catch (e) { content = e.message; isError = true; errors++; onStep?.({ type: 'tool', who, name: c.name, input: c.input, error: e.message }); }
       results.push({ id: c.id, name: c.name, content, isError });
     }
     messages.push(...toolResultMsgs(results));
   }
-  return { text, costUsd: cost };
+  return { text, costUsd: cost, errors, writes, cut };
 }
+// Worth one more try on a stronger model: nothing was done and it went wrong (tool errors, no
+// answer, cut off). Once anything was written, a retry could log it twice, so it stays as it is.
+const failed = (r) => !r.writes && (r.errors > 0 || !r.text.trim() || r.cut);
 
 // One specialist, one job. Used by the lead coach, by the router and directly by the app.
 // depth 'deep' runs it on the deep model.
-export async function askMember(member, task, { ctx, handlers, onStep, schema, depth = 'normal', used } = {}) {
+export async function askMember(member, task, { ctx, handlers, onStep, schema, depth = 'normal', used, effort, tier: forceTier } = {}) {
   const m = TEAM[member];
   if (!m) throw new AiError('team', `No team member called ${member}`);
-  const tier = depth === 'deep' ? 'deep' : m.tier;
+  const tier = forceTier || (depth === 'deep' ? 'deep' : m.tier);
   const system = [`${m.role}\n\n${METHOD}`, `Today is ${today()}. Data you can see (JSON):\n${JSON.stringify(m.context(ctx || {}))}`];
   onStep?.({ type: 'member', who: m.name, task, tier });
   if (schema) {
     const r = await turn({ tier, purpose: `team:${member}`, system, messages: [userMsg(task)], schema, maxTokens: 6000, effort: EFFORT[tier] });
     used?.add(r.model);
-    return { data: JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g, '')), costUsd: r.costUsd };
+    return { data: readJson(r), costUsd: r.costUsd };
   }
-  return runAgent({ system, tools: m.tools.map(tool), messages: [userMsg(task)], handlers, onStep, purpose: `team:${member}`, tier, who: m.name, used });
+  const r = await runAgent({ system, tools: m.tools.map(tool), messages: [userMsg(task)], handlers, onStep, purpose: `team:${member}`, tier, who: m.name, used, effort });
+  if (tier === 'quick' && TUNING.escalate && failed(r)) {
+    onStep?.({ type: 'member', who: m.name, task, tier: 'main', escalated: true });
+    const r2 = await runAgent({ system, tools: m.tools.map(tool), messages: [userMsg(task)], handlers, onStep, purpose: `team:${member}`, tier: 'main', who: m.name, used });
+    return { ...r2, costUsd: r.costUsd + r2.costUsd, escalated: true };
+  }
+  return r;
 }
 
 // The chat. history = earlier turns as plain text [{ role, content }]. Returns { text, costUsd,
@@ -172,9 +209,9 @@ export async function coachChat({ history = [], userText, ctx, handlers, onStep 
     // One clear job: straight to the specialist, with the last exchange for context.
     const recent = history.slice(-2).map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${String(m.content).slice(0, 600)}`).join('\n');
     const task = `${recent ? `Earlier in the chat:\n${recent}\n\n` : ''}The user says: "${userText}"\nDo what they ask with your tools, then reply to them directly, in a few short sentences: what you did and the next step.`;
-    const r = await askMember(r0.member, task, { ctx, handlers, onStep, depth: r0.deep ? 'deep' : 'normal', used });
+    const r = await askMember(r0.member, task, { ctx, handlers, onStep, depth: r0.deep ? 'deep' : 'normal', used, effort: r0.deep ? undefined : TUNING.routedEffort[r0.member] });
     onStep?.({ type: 'text', text: r.text });
-    return { text: r.text, costUsd: r.costUsd, models: [...used], route: r0.member, deep: r0.deep };
+    return { text: r.text, costUsd: r.costUsd, models: [...used], route: r0.member, deep: r0.deep, ...(r.escalated ? { escalated: true } : {}) };
   }
   let teamCost = 0;
   const leadHandlers = {
@@ -188,9 +225,16 @@ export async function coachChat({ history = [], userText, ctx, handlers, onStep 
   };
   const messages = [...history.map((m) => textMsg(m.role, m.content)), userMsg(userText)];
   const system = [`${LEAD}\n\n${METHOD}`, `Today is ${today()}. Overview of the user's data (JSON):\n${JSON.stringify({ profile: pick(ctx.profile, ['name', 'bodyGoal', 'focus', 'units', 'guardrails', 'medications', 'diet', 'sports']), goalRace: ctx.goalRace, targetsToday: ctx.targetsToday, planNext7: ctx.planNext14?.slice(0, 10), planWarnings: ctx.planWarnings })}`];
-  const r = await runAgent({ system, tools: [ASK_TEAM, tool('get_data'), tool('save_coach_note')], messages, handlers: leadHandlers, onStep, purpose: 'coach', tier: 'quick', who: 'Coach', maxTurns: 6, used });
+  const tools = [ASK_TEAM, tool('get_data'), tool('save_coach_note')];
+  let r = await runAgent({ system, tools, messages: [...messages], handlers: leadHandlers, onStep, purpose: 'coach', tier: 'quick', who: 'Coach', maxTurns: 6, used });
+  let escalated = false;
+  if (TUNING.escalate && failed(r)) {
+    escalated = true;
+    const r2 = await runAgent({ system, tools, messages: [...messages], handlers: leadHandlers, onStep, purpose: 'coach', tier: 'main', who: 'Coach', maxTurns: 6, used });
+    r = { ...r2, costUsd: r.costUsd + r2.costUsd };
+  }
   onStep?.({ type: 'text', text: r.text });
-  return { text: r.text, costUsd: r.costUsd + teamCost, models: [...used], route: 'lead' };
+  return { text: r.text, costUsd: r.costUsd + teamCost, models: [...used], route: 'lead', ...(escalated ? { escalated: true } : {}) };
 }
 
 // ---------- the first week, drafted by the training planner ----------
@@ -208,9 +252,12 @@ Use only days they can train. Put the long run on a day with time (usually the w
 }
 
 // ---------- weekly review ----------
-export async function reviewNarrative(review, ctx) {
-  const r = await turn({ tier: 'deep', purpose: 'review', maxTokens: 8000, effort: 'medium',
+// batch: queue it at half price (ai.submitJob); returns the job instead of the text.
+export async function reviewNarrative(review, ctx, { batch = false, ref = null } = {}) {
+  const req = { tier: 'deep', purpose: 'review', maxTokens: 8000, effort: 'medium',
     system: [`You are the lead coach in Open Fitness Coach.\n\n${METHOD}`, `Today is ${today()}. Data (JSON):\n${JSON.stringify({ profile: pick(ctx.profile, ['bodyGoal', 'focus', 'guardrails', 'diet']), goalRace: ctx.goalRace, planWarnings: ctx.planWarnings })}`],
-    messages: [userMsg(`Write my weekly review in under 180 words: grade, the one thing that went best, the one thing costing me most, and exactly what to change next week (food + training). Data:\n${JSON.stringify(review)}`)] });
+    messages: [userMsg(`Write my weekly review in under 180 words: grade, the one thing that went best, the one thing costing me most, and exactly what to change next week (food + training). Data:\n${JSON.stringify(review)}`)] };
+  if (batch) return { job: await submitJob({ ...req, ref }) };
+  const r = await turn(req);
   return { text: r.text, costUsd: r.costUsd };
 }

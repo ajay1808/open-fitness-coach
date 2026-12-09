@@ -120,6 +120,20 @@ The app writes an iCalendar file (RFC 5545): planned sessions with a description
 
 Built only from what was logged: active conditions and the movements the plan leaves out, medicines, check-in items (scale items get count, mean, maximum, days at 4/10 or more, and first-half vs second-half means, plus a daily chart), adapted sessions and illness days, weekly training (sessions, minutes, running distance, longest run, average RPE), sleep and recovery averages, weight trend and average intake. It says on the page that the data is self-reported and not a medical record.
 
+## The AI coach and its cost (`ai-team.js`, `ai.js`, `engine/foodmatch.js`)
+
+The coach is a team: a lead coach and five specialists (training planner, nutritionist, logger, recovery and health, race scout). Each specialist sees only the data its job needs and can use only its own tools; every change goes through the same engine functions the app uses, and the app re-checks it (safe week limits, health guardrails). Cost follows the job, not a single model:
+
+- **Routing without a model call.** Plain rules send a message with one clear job to one specialist (a meal to the logger, "move Thursday's run" to the planner, pain to recovery). Mixed or vague messages go to the lead coach on the quick model, which hands jobs on. Pain with a plan change, injuries, race switches and red flags (chest pain, dizziness, fainting) use the deep model.
+- **Thinking by job.** A routed single job runs at low reasoning effort; recovery and health keep medium; the deep tier high.
+- **Escalation.** A quick-model job that fails without having changed anything (tool errors, no answer, cut off) runs once more on the coaching model. Once something was written, it isn't retried, so nothing is logged twice.
+- **Less context.** The nutritionist gets two weeks as daily totals and only the last three days meal by meal; it can read more with a tool.
+- **Prompt caching.** Tools, instructions and the data block come first and stay byte-identical between messages, with cache breakpoints after the instructions, after the data and on the conversation. On current Claude models a prefix caches from 512 tokens; every specialist's fixed part is above that (the self-test checks both). Settings shows the share of prompt tokens read from cache this month and what it saved.
+- **Batch.** The weekly review can wait: it goes to the provider's batch API (Claude Message Batches, OpenAI Batch, Gemini batch mode) at half price and is collected when the app next opens.
+- **No AI when it isn't needed.** The food box first matches each part of a meal to the library: a part counts only when every word that matters is in one food's name and the food's head noun was typed (so "black coffee" is coffee, not black beans, and "paneer tikka wrap" isn't paneer). If every part matches, or the same words were confirmed before, the meal is filled in locally.
+
+`tools/ai-eval.mjs` measures the trade-offs: about 40 scripted requests against a made-up runner, graded on the data each one changed, with the cost and cache hit rate per tier. Use it before changing a model, a prompt or the routing rules.
+
 ## Languages (`i18n.js`)
 
 The code writes English. After each render, text nodes and `placeholder`, `title` and `aria-label` attributes are swapped for the chosen language from a dictionary of exact strings, then patterns for text with numbers. Anything missing stays English. Text people type is never translated (`translate="no"`). Dates and times use the language's own formats through `Intl`. When a language other than English is picked, every AI request asks for replies in it.

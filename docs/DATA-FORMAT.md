@@ -46,11 +46,11 @@ Each file is one JSON object with one record per line, so git diffs stay small a
 | `storeitem` | core | store availability you reported | `itemId`, `availability` (out) |
 | `shoe` | core | a pair of running shoes | `name`, `since` (first day worn), `startKm` (distance already on them), `limitKm` (when to replace; default 650), `isDefault`, `retiredOn` (runs before this date still count toward the pair) |
 | `route` | core | saved running route | `name`, `coords` ([lon, lat] pairs), `distanceKm`, `ascentM`, `tags` (flat, lit, shade, waterfront, treadmill…) |
-| `review` | log | weekly review written by the AI coach | `text`, `costUsd` |
+| `review` | log | weekly review written by the AI coach | `text`, `costUsd`, `batch` (true: written through the batch API at half price) |
 | `coachnote` | log | a note from the AI coach or Claude Code | `text`, `source` |
-| `ai` | log | one AI call's usage and cost | `time`, `provider` (`anthropic`, `openai`, `gemini`), `model`, `purpose` (e.g. `coach`, `food`, `team:planner`), `input`, `output`, `cacheRead`, `cacheWrite` (tokens), `searches`, `costUsd` (`null` when the model has no price set), `tier` (`quick`, `main` or `deep`: which model setting answered) |
+| `ai` | log | one AI call's usage and cost | `time`, `provider` (`anthropic`, `openai`, `gemini`, or `custom` for an OpenAI-compatible endpoint), `model`, `purpose` (e.g. `coach`, `food`, `team:planner`), `input`, `output`, `cacheRead`, `cacheWrite` (tokens), `searches`, `costUsd` (`null` when the model has no price set), `tier` (`quick`, `main` or `deep`: which model setting answered), `batch` (true: billed at half price through the batch API) |
 
-Not synced, kept only on the device: AI keys (`aiKeys`, one per company), the GitHub token, the intervals.icu key, model choices and prices, backup history and UI state. A backup passphrase is never stored; the device that set it keeps a non-extractable key derived from it.
+Not synced, kept only on the device: AI keys (`aiKeys`, one per company), a custom endpoint's address (`aiCustom`), the GitHub token, the intervals.icu key, model choices and prices, half-price AI jobs still waiting (`aiJobs`: the key that queued them is needed to collect them), whether the Monday review is on (`autoReview`), meals you confirmed after an AI estimate (`parseCache`, the newest 150, so the same words skip the AI next time), backup history and UI state. A backup passphrase is never stored; the device that set it keeps a non-extractable key derived from it.
 
 ### `schedule`
 

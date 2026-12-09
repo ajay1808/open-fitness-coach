@@ -69,11 +69,21 @@ Data is stored as readable JSON, one record per line: `app-data/core.json` and `
 
 ### AI coach (optional)
 
-1. No key yet? The app walks you through it, with buttons to the right pages: **Gemini** (Google AI Studio, free to start, no card; on the free tier Google may use your chats to improve its products), **Claude** (Claude Console, buy a little credit first) or **OpenAI** (platform.openai.com, $5 minimum credit). A Claude Pro or ChatGPT Plus subscription doesn't pay for API use.
+1. No key yet? The app walks you through it, with buttons to the right pages: **Gemini** (Google AI Studio, free to start, no card; on the free tier Google may use your chats to improve its products), **Claude** (Claude Console, buy a little credit first) or **OpenAI** (platform.openai.com, $5 minimum credit). A Claude Pro or ChatGPT Plus subscription doesn't pay for API use. Under *Another service or a model on your computer* you can instead connect any OpenAI-compatible address: **OpenRouter** or **Groq**, or a free model running on your own computer with **Ollama** or **LM Studio** (your data then stays on your network; start Ollama with `OLLAMA_ORIGINS` set to the app's address, or turn on CORS in LM Studio). Those can't search the web for races or write the half-price weekly review, and small local models use the coach's tools less reliably.
 2. Paste it in setup's first step, or later in Settings → AI coach. The app recognises which company it's from, checks it straight away (lists your models and sends one tiny test message, so a key without credit shows up now), and picks three models: a quick one for logging and routing, a balanced one for coaching, and the top one only for weekly reviews, injuries and big replans. Change them under *Models and prices*.
 3. Set a monthly budget if you like.
 
-Messages with one clear job (“had dal for lunch”, “move Thursday’s run”) go straight to the right specialist without an extra model call; only mixed or vague ones go through a quick lead coach. With Claude, a typical answer costs about 3 cents, a logged meal a fraction of a cent, more when it searches the web; typical use lands around $1–3 a month. Each answer shows which models answered and what it cost, with an Undo for the changes it made. The app knows Claude's prices; for OpenAI and Gemini, enter your models' prices from their pricing pages to see dollars (without them it still counts tokens). The app shows today's, this month's and all-time spend.
+How it keeps the bill small without cutting corners:
+
+- Messages with one clear job (“had dal for lunch”, “move Thursday’s run”) go straight to the right specialist without an extra model call, thinking briefly; only mixed or vague ones go through a quick lead coach. Health questions, injuries and race changes get more thinking and the top model.
+- A quick-model job that fails (a tool error with nothing done, or no answer) is retried once on the coaching model.
+- Meals whose every part matches your foods (“2 rotis, dal and a cup of curd”), and meals you've logged before in the same words, are filled in without any AI call.
+- The fixed instructions and your data are cached between steps and messages, so they're re-read at a tenth of the price; Settings shows how much that saved this month.
+- The weekly review can go through the AI company's batch queue at half price (usually ready within the hour), by hand or every Monday.
+
+With Claude, a typical answer costs about 2–3 cents, a logged meal a fraction of a cent, more when it searches the web; typical use lands around $1–3 a month. Each answer shows which models answered and what it cost, with an Undo for the changes it made. The app knows Claude's prices; for OpenAI and Gemini, enter your models' prices from their pricing pages to see dollars (without them it still counts tokens). The app shows today's, this month's and all-time spend.
+
+**Changing models or prompts?** `node tools/ai-eval.mjs` runs about 40 scripted requests (logging, plan changes, food questions, pain and red flags, meal estimates, the weekly review, prompt caching) through the real app code with your key and grades what actually changed in the data. It prints the pass rate and the cost per model tier, so you can see whether a cheaper model holds up (`--models quick=…,main=…`). `--dry` lists the cases and an estimate without calling anything.
 
 **No API key? Use Claude Code instead.** If you already pay for Claude, open your private data repo in Claude Code and let it act as your coach with the command-line tool below. No extra API cost.
 

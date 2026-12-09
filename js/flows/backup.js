@@ -88,9 +88,10 @@ export const restore = (j) => store.applyIncoming(j.records, { markShardsDirty: 
 export const history = () => store.local('backups', {}) || {};
 export function lastBackup() {
   const h = history();
-  return Object.entries(h).map(([via, x]) => ({ via, ...x })).sort((a, b) => (b.at || '').localeCompare(a.at || ''))[0] || null;
+  // Same timestamp (two backups in one millisecond): the one written last wins.
+  return Object.entries(h).map(([via, x], i) => ({ via, ...x, i })).sort((a, b) => (b.at || '').localeCompare(a.at || '') || b.i - a.i).map(({ i, ...x }) => x)[0] || null;
 }
-function mark(via, where) { store.setLocal('backups', { ...history(), [via]: { at: new Date().toISOString(), where } }); }
+function mark(via, where) { const { [via]: _, ...rest } = history(); store.setLocal('backups', { ...rest, [via]: { at: new Date().toISOString(), where } }); }
 export const markDownloaded = () => mark('file', 'Downloads');
 export const markShared = (where) => mark('share', where);
 

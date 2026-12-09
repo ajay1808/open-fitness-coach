@@ -68,7 +68,7 @@ function spendLine() {
 // "About $2–5 a month" for typical use with each company's recommended models.
 function costLine() {
   try {
-    const v = ['anthropic', 'openai', 'gemini'].map((id) => { const pr = ai.PROVIDERS[id].prefer; return ai.estimateMonthly({ main: pr.main[0], quick: pr.quick[0], deep: pr.deep[0] }, 'typical'); })
+    const v = ['anthropic', 'openai', 'gemini'].map((id) => { const pr = ai.PROVIDERS[id].prefer; return ai.estimateMonthly({ main: pr.main[0], quick: pr.quick[0], deep: pr.deep[0] }, 'typical', id); })
       .filter((e) => !e.missing.length).map((e) => e.usd);
     if (!v.length) return '';
     const lo = Math.max(1, Math.floor(Math.min(...v))), hi = Math.ceil(Math.max(...v));

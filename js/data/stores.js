@@ -28,7 +28,7 @@ export const REGIONS = {
 
 // Specialty grocers carry part of the list; the rest goes to your next store.
 const PRODUCE = ['spinach', 'salad-veg', 'banana', 'apple', 'orange', 'avocado', 'blueberries', 'potato', 'sweet-potato'];
-const INDIAN = new Set([...PRODUCE, 'paneer', 'paneer-lowfat', 'curd', 'buttermilk', 'milk-lowfat', 'egg', 'lentils', 'chickpeas', 'black-beans', 'besan', 'roasted-chana', 'chapati', 'basmati-rice', 'brown-rice', 'oats', 'almonds', 'walnuts', 'peanut-butter', 'olive-oil', 'mixed-veg', 'indian-sweet', 'dark-chocolate']);
+const INDIAN = new Set([...PRODUCE, 'paneer', 'paneer-lowfat', 'curd', 'buttermilk', 'milk-lowfat', 'egg', 'lentils', 'chickpeas', 'black-beans', 'besan', 'roasted-chana', 'chapati', 'basmati-rice', 'brown-rice', 'oats', 'almonds', 'walnuts', 'peanut-butter', 'olive-oil', 'mixed-veg', 'indian-sweet', 'dark-chocolate', 'chai', 'tea-plain']);
 const ASIAN = new Set([...PRODUCE, 'tofu-firm', 'tempeh', 'edamame', 'kimchi', 'soy-milk', 'egg', 'basmati-rice', 'brown-rice', 'mixed-veg', 'broccoli', 'salmon', 'shrimp', 'kombucha']);
 const MARKET = new Set([...PRODUCE, 'egg']);
 
@@ -110,6 +110,9 @@ const PACKS = {
   'olive-oil': K(['500 ml bottle', 33], ['500 ml bottle', 33], ['2 L bottle', 135], ['2 L bottle', 135], 'Olive oil or ghee'),
   kimchi: K(['16 oz jar', 12], ['400 g jar', 10.5], ['2 × 16 oz', 24], ['2 × 400 g', 21], 'Kimchi or sauerkraut (refrigerated)'),
   kombucha: K(['16 fl oz bottle', 2], ['4 × 330 ml', 5.5], ['12 × 12 fl oz', 18], ['12 × 330 ml', 16.5]),
+  'coffee-black': K(['12 oz bag', 34], ['250 g bag', 25], ['2.5 lb bag', 113], ['1 kg bag', 100], 'Coffee (ground or beans)'),
+  'tea-plain': K(['20 tea bags', 20], ['80 tea bags', 80], ['100 tea bags', 100], ['240 tea bags', 240], 'Tea bags'),
+  chai: K(['20 chai tea bags', 20], ['40 chai tea bags', 40], ['100 chai tea bags', 100], ['100 chai tea bags', 100], 'Chai tea bags (plus milk and sugar)'),
   'prebiotic-soda': K(['12-pack', 12], ['6 cans', 6], ['12-pack', 12], ['12 cans', 12], 'Prebiotic soda'),
   'dark-chocolate': K(['3.5 oz bar', 10], ['100 g bar', 10], ['4 bars', 40], ['4 × 100 g', 40]),
   'chicken-breast': K(['1.5 lb pack, raw', 4.5], ['1 kg pack, raw', 6.7], ['~6 lb pack, raw', 18], ['2 kg pack, raw', 13], 'Chicken breast'),

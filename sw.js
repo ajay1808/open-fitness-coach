@@ -1,7 +1,7 @@
 // Offline support: the app shell is precached; same-origin files are served stale-while-revalidate
 // so updates arrive on the next launch. API calls (weather, routing, Claude, GitHub) always go to the
 // network and are never cached here. Bump VERSION when releasing.
-const VERSION = 'ofc-2026-12-09-0100';
+const VERSION = 'ofc-2026-12-09-0128';
 const SHARE = 'ofc-share'; // files shared from other apps wait here until the app opens
 const SHELL = [
   './',
@@ -39,6 +39,7 @@ const SHELL = [
   'js/engine/coach.js',
   'js/engine/events.js',
   'js/engine/expenditure.js',
+  'js/engine/foodmatch.js',
   'js/engine/load.js',
   'js/engine/mealplan.js',
   'js/engine/nutrition.js',
@@ -50,8 +51,8 @@ const SHELL = [
   'js/engine/recovery.js',
   'js/engine/reminders.js',
   'js/engine/risk.js',
-  'js/engine/sessions.js',
   'js/engine/routing.js',
+  'js/engine/sessions.js',
   'js/engine/shopping.js',
   'js/engine/targets.js',
   'js/engine/weather.js',
@@ -73,6 +74,7 @@ const SHELL = [
   'js/flows/privacy-ui.js',
   'js/flows/raceplan.js',
   'js/flows/reminders.js',
+  'js/flows/review.js',
   'js/flows/train.js',
   'js/flows/weather.js',
   'js/flows/week-ui.js',
