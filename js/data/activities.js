@@ -117,3 +117,82 @@ export function activityFor(name = '', id = null) {
     || ACTIVITIES.find((a) => a.id !== 'fitness' && t && fold(`${a.label} ${a.aliases.join(' ')}`).split(' ').includes(t.split(' ')[0]))
     || customActivity(name);
 }
+
+// ---------- workout catalog: logging and cross-training ----------
+// Every kind of workout you can log, and the ones the plan can swap in when running isn't wise
+// (pain, a guardrail, travel, ice). Calories use MET values from the Compendium of Physical
+// Activities (Ainsworth 2011; Herrmann 2024 update) at a typical training effort; they are
+// estimates, and a watch's own number wins when there is one.
+//   met:    energy cost at a typical effort (1 = sitting still)
+//   dist:   'km' | 'm' | null: whether distance is worth logging, and in what
+//   impact: 0 none, 1 low, 2 moderate, 3 high (running)
+//   needs:  equipment or access it takes (profile.equipment), any one of them; [] = nothing
+//   runLike: how much running fitness it keeps (aerobic transfer, 0–1): used to rank substitutes
+//   eq:     minutes of it that stand in for 1 minute of easy running (cycling needs longer)
+//   tags:   movement tags (guardrails.js) it involves
+const W = (id, label, o) => ({ id, label, icon: o.icon || 'activity', group: o.group || 'Cardio', met: o.met, dist: o.dist ?? null, impact: o.impact ?? 1, needs: o.needs || [], runLike: o.runLike ?? 0.3,
+  eq: o.eq ?? 1, tags: o.tags || [], aliases: o.aliases || [], how: o.how || '', type: o.type || 'cross', sport: o.sport || null });
+export const WORKOUTS = [
+  W('run', 'Run', { icon: 'run', group: 'Running', met: 9.8, dist: 'km', impact: 3, runLike: 1, tags: ['running'], type: 'run', aliases: ['jog', 'treadmill run', 'trail run'] }),
+  W('walk', 'Walk', { icon: 'activity', group: 'Running', met: 4.3, dist: 'km', impact: 1, runLike: 0.35, eq: 1.6, type: 'walk', aliases: ['brisk walk', 'rucking'], how: 'Brisk enough that talking takes a little effort' }),
+  W('incline-walk', 'Incline walk', { group: 'Running', met: 5.3, dist: 'km', impact: 1, needs: ['treadmill', 'gym'], runLike: 0.55, eq: 1.25, aliases: ['treadmill walk', 'incline treadmill'], how: 'Treadmill at 6–12% incline, a pace you can talk at' }),
+  W('hike', 'Hike', { icon: 'route', group: 'Running', met: 6.0, dist: 'km', impact: 2, runLike: 0.5, eq: 1.4, tags: ['impact'], aliases: ['trek'] }),
+  W('pool-run', 'Pool running', { icon: 'waves', group: 'Low impact', met: 8.0, impact: 0, needs: ['pool'], runLike: 0.9, eq: 1, aliases: ['aqua jogging', 'deep water running'], how: 'Deep end with a float belt; run with your normal arm and leg action, no touching the floor' }),
+  W('elliptical', 'Elliptical', { group: 'Low impact', met: 5.0, impact: 1, needs: ['gym'], runLike: 0.8, eq: 1.1, aliases: ['cross trainer'], how: 'Upright, light grip on the handles, steady cadence' }),
+  W('bike', 'Bike ride', { icon: 'bike', group: 'Low impact', met: 7.5, dist: 'km', impact: 0, needs: ['bike'], runLike: 0.6, eq: 1.4, tags: ['seated', 'cleft-friction'], aliases: ['cycling', 'ride', 'road bike', 'mtb'], sport: 'cycle' }),
+  W('indoor-bike', 'Indoor bike', { icon: 'bike', group: 'Low impact', met: 7.0, impact: 0, needs: ['bike', 'gym'], runLike: 0.6, eq: 1.4, tags: ['seated', 'cleft-friction'], aliases: ['spin', 'stationary bike', 'peloton', 'trainer'], how: 'Cadence 80–95, resistance so the effort matches the target' }),
+  W('swim', 'Swim', { icon: 'waves', group: 'Low impact', met: 7.0, dist: 'm', impact: 0, needs: ['pool'], runLike: 0.5, eq: 1, tags: ['overhead'], aliases: ['laps', 'pool', 'open water'], sport: 'swim', how: 'Any stroke; rest at the wall when you need to' }),
+  W('row', 'Rowing machine', { group: 'Low impact', met: 7.0, dist: 'm', impact: 0, needs: ['gym'], runLike: 0.6, eq: 1.1, tags: ['seated', 'cleft-friction'], aliases: ['erg', 'rower', 'concept2'], sport: 'row' }),
+  W('stairs', 'Stair climber', { group: 'Low impact', met: 9.0, impact: 1, needs: ['gym'], runLike: 0.7, eq: 1, aliases: ['stairmaster', 'stepmill'] }),
+  W('hiit', 'HIIT or circuit', { icon: 'zap', group: 'Gym and classes', met: 8.0, impact: 2, runLike: 0.4, tags: ['impact', 'sprint'], aliases: ['crossfit', 'bootcamp', 'circuit'] }),
+  W('jump-rope', 'Jump rope', { icon: 'zap', group: 'Gym and classes', met: 11.8, impact: 3, runLike: 0.5, tags: ['impact'], aliases: ['skipping'] }),
+  W('strength', 'Strength', { icon: 'train', group: 'Gym and classes', met: 3.5, impact: 0, runLike: 0, type: 'strength', aliases: ['weights', 'lifting', 'gym'] }),
+  W('yoga', 'Yoga', { icon: 'leaf', group: 'Gym and classes', met: 2.5, impact: 0, runLike: 0, tags: ['wrist-load'], type: 'mobility', aliases: ['stretching'] }),
+  W('pilates', 'Pilates', { icon: 'leaf', group: 'Gym and classes', met: 3.0, impact: 0, runLike: 0, type: 'mobility', aliases: ['barre', 'reformer'] }),
+  W('mobility', 'Mobility', { icon: 'heart', group: 'Gym and classes', met: 2.3, impact: 0, runLike: 0, type: 'mobility', aliases: ['physio exercises', 'rehab'] }),
+  W('dance', 'Dance class', { group: 'Gym and classes', met: 5.5, impact: 2, runLike: 0.3, tags: ['impact', 'single-leg-balance'], aliases: ['zumba'] }),
+  W('climb', 'Climbing', { icon: 'route', group: 'Outdoors', met: 5.8, impact: 1, runLike: 0.1, tags: ['overhead', 'wrist-load'], aliases: ['bouldering'], sport: 'climb' }),
+  W('paddle', 'Kayak or paddleboard', { icon: 'waves', group: 'Outdoors', met: 5.5, dist: 'km', impact: 0, runLike: 0.3, aliases: ['kayak', 'sup', 'canoe'] }),
+  W('skate', 'Skating', { group: 'Outdoors', met: 7.5, dist: 'km', impact: 1, needs: ['skates'], runLike: 0.5, tags: ['single-leg-balance'], aliases: ['inline', 'rollerblading', 'ice skating'] }),
+  W('ski', 'Skiing', { group: 'Outdoors', met: 5.3, impact: 2, runLike: 0.4, tags: ['impact', 'single-leg-balance'], aliases: ['snowboard'], sport: 'ski' }),
+  W('xc-ski', 'Cross-country ski', { group: 'Outdoors', met: 9.0, dist: 'km', impact: 1, needs: ['skis'], runLike: 0.85, eq: 1, aliases: ['nordic ski'] }),
+  W('golf', 'Golf', { icon: 'flag', group: 'Outdoors', met: 4.8, impact: 0, runLike: 0.1, aliases: [], sport: 'golf' }),
+  // Sports: what the plan's sport sessions log as. met at casual-to-club effort.
+  ...[['football', 7.0], ['basketball', 6.5], ['tennis', 7.3], ['badminton', 5.5], ['squash', 7.3], ['pickleball', 4.5], ['table-tennis', 4.0], ['volleyball', 4.0], ['cricket', 4.8], ['hockey', 7.8], ['rugby', 8.3], ['ultimate', 8.0], ['baseball', 5.0], ['martial', 7.0]]
+    .map(([id, met]) => { const a = ACTIVITY_BY_ID[id]; return W(`sport-${id}`, a.label, { icon: a.icon, group: 'Sports', met, impact: a.tags.includes('impact') || a.tags.includes('running') ? 2 : 1, runLike: a.tags.includes('running') ? 0.5 : 0.25, tags: a.tags, aliases: a.aliases, type: 'sport', sport: id }); }),
+];
+export const WORKOUT_BY_ID = Object.fromEntries(WORKOUTS.map((w) => [w.id, w]));
+export const WORKOUT_GROUPS = [...new Set(WORKOUTS.map((w) => w.group))];
+export function searchWorkouts(q) {
+  const t = fold(q);
+  return t ? WORKOUTS.filter((w) => fold(`${w.label} ${w.aliases.join(' ')} ${w.group}`).includes(t)) : WORKOUTS;
+}
+// The catalog entry for a logged workout or planned session.
+export function workoutKind(w = {}) {
+  if (w.activity && WORKOUT_BY_ID[w.activity]) return WORKOUT_BY_ID[w.activity];
+  if (w.sport) return WORKOUTS.find((x) => x.sport === w.sport) || null;
+  return WORKOUT_BY_ID[{ race: 'run', rest: 'mobility', sport: '', cross: '' }[w.type] ?? w.type] || null;
+}
+
+// Active calories: (MET − 1) × kg × hours, i.e. on top of what the body burns at rest.
+export function activeKcal(kind, { min, kg, rpe = null }) {
+  if (!kind || !min || !kg) return null;
+  const effort = rpe ? Math.min(1.35, Math.max(0.65, 0.55 + rpe * 0.09)) : 1; // RPE 5 ≈ the typical effort
+  return Math.round(Math.max(0, kind.met * effort - 1) * kg * (min / 60));
+}
+
+// What can stand in for a run today. avoid: movement tags to stay clear of (guardrails + today's
+// check-in); equipment: profile.equipment; maxImpact: 3 normally, 1 when it hurts to run.
+// Ranked by how much running fitness each keeps, then what's at hand. [{ kind, ok, why }]
+// easy: the session it replaces is easy, so all-out formats (HIIT, jump rope) don't fit.
+const OUTSIDE = (k) => k.group === 'Outdoors' || ['walk', 'hike', 'bike'].includes(k.id);
+export function substitutes({ avoid = new Set(), equipment = [], maxImpact = 3, outdoors = true, easy = false } = {}) {
+  const have = (k) => !k.needs.length || k.needs.some((n) => equipment.includes(n));
+  return WORKOUTS.filter((k) => k.runLike >= 0.35 && k.type !== 'sport' && k.id !== 'run')
+    .map((k) => {
+      const blocked = k.tags.filter((t) => avoid.has(t));
+      const why = blocked.length ? 'blocked' : k.impact > maxImpact ? 'impact' : !have(k) ? 'equipment' : !outdoors && OUTSIDE(k) ? 'outdoors' : easy && ['hiit', 'jump-rope'].includes(k.id) ? 'too hard' : null;
+      return { kind: k, ok: !why, why, blocked };
+    })
+    .sort((a, b) => (b.ok - a.ok) || (b.kind.runLike - a.kind.runLike));
+}

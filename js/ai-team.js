@@ -3,14 +3,20 @@
 //
 //   Training planner   reads the plan, sets which days get what, moves/skips sessions, races, life events
 //   Nutritionist       reads meals and targets, suggests meals from the user's own plan, adjusts targets
-//   Logger             logs meals, workouts and morning check-ins (cheaper "quick" model)
+//   Logger             logs meals, workouts and morning check-ins
 //   Recovery & health  reads check-ins and training load, pauses or eases training, flags red flags
 //   Race scout         searches the web for races and adds the one the user picks
 //
+// Cost: a message with one clear job (log a meal, move a session) goes straight to that specialist
+// (routeMessage, no model call); only mixed or conversational messages go through the lead coach,
+// which runs on the quick model. Each specialist uses its tier (quick, main), and the deep model
+// only for injuries, race changes and big replans. Prompts are cached between the steps of a job.
 // Works the same with Claude, OpenAI or Gemini keys (ai-providers.js). The safety rules (guardrails,
 // medicines, red flags, never prescribing blocked movements) are in every member's instructions,
 // and the app re-checks anything a member changes (e.g. the week shape in engine/week.js).
 import { turn, userMsg, textMsg, toolResultMsgs, AiError } from './ai.js';
+import { RUN_KINDS } from './engine/sessions.js';
+import { WORKOUTS } from './data/activities.js';
 import { today } from './lib/dates.js';
 
 const S = (props, req = Object.keys(props)) => ({ type: 'object', additionalProperties: false, required: req, properties: props });
@@ -22,8 +28,15 @@ export const TOOLS = {
     schema: S({ what: { type: 'string', enum: ['plan', 'meals', 'workouts', 'metrics', 'races', 'events', 'pantry', 'profile'] }, from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD' } }) },
   set_week: { description: 'Set which weekdays get runs, the long run, strength and optional mobility. The app checks it against safe limits for this person (rest days, runs per week for their level) and rebuilds the plan; it returns what it kept.',
     schema: S({ runDays: { type: 'array', items: day }, longRunDay: { type: 'integer', description: '0-6, or -1 for no long run' }, strengthDays: { type: 'array', items: day }, mobilityDays: { type: 'array', items: day }, reason: { type: 'string' } }) },
-  edit_session: { description: 'Change one planned session: skip it, move it to another date, or replace it with a different session.',
-    schema: S({ date: { type: 'string' }, sessionType: { type: 'string', enum: ['run', 'strength', 'sport', 'mobility', 'race', 'event', 'rest', 'any'] }, action: { type: 'string', enum: ['skip', 'move', 'replace'] }, toDate: { type: 'string', description: 'for move; else ""' }, title: { type: 'string', description: 'for replace; else ""' }, details: { type: 'string', description: 'for replace: what to do; else ""' }, newType: { type: 'string', enum: ['run', 'strength', 'sport', 'mobility', 'rest', 'cross'] }, reason: { type: 'string' } }) },
+  edit_session: { description: 'Change one planned session: skip it, move it, replace it with another workout, add one, or restore the plan’s original. The app builds replaced and added workouts exactly like the plan’s own (warm-up, steps, paces, exercises) and refuses ones a health guardrail rules out, saying what fits instead. Use sessionId from the plan data when you have it.',
+    schema: S({ sessionId: { type: 'string', description: 'id from the plan data, or ""' }, date: { type: 'string', description: 'YYYY-MM-DD of the session; for add, the day to add it on' },
+      sessionType: { type: 'string', enum: ['run', 'strength', 'sport', 'mobility', 'race', 'event', 'rest', 'cross', 'any'] }, action: { type: 'string', enum: ['skip', 'move', 'replace', 'add', 'restore'] },
+      toDate: { type: 'string', description: 'for move; else ""' },
+      workout: S({ kind: { type: 'string', enum: [...RUN_KINDS, 'strength-lower', 'strength-upper', 'strength-full', 'mobility', 'cross', 'rest'], description: 'for replace/add. Runs: easy, recovery, long, strides, tempo, intervals, hills, fartlek, progression, race-pace, shakeout. cross = another activity (set activity).' },
+        activity: { type: 'string', enum: ['', ...WORKOUTS.filter((w) => w.type === 'cross' || w.type === 'walk').map((w) => w.id)], description: 'for kind cross: which activity; else ""' },
+        effort: { type: 'string', enum: ['easy', 'steady', 'threshold', 'interval'], description: 'for cross: main effort' },
+        durationMin: { type: 'number', description: '0 = the app picks' }, distKm: { type: 'number', description: 'for long runs; 0 = the app picks' }, reps: { type: 'integer', description: '0 = the app picks' } }),
+      reason: { type: 'string' } }) },
   add_life_event: { description: 'Add a trip, ski trip, illness, injury, party or busy week. The plan is rebuilt around it (sessions move instead of stacking up).',
     schema: S({ title: { type: 'string' }, type: { type: 'string', enum: ['ski', 'hike', 'travel', 'party', 'illness', 'injury', 'busy', 'other'] }, start: { type: 'string' }, end: { type: 'string' }, notes: { type: 'string' } }) },
   upsert_race: { description: 'Add or update a race. priority A = main goal, B = tune-up, C = fun.',
@@ -33,8 +46,8 @@ export const TOOLS = {
   log_meal: { description: 'Log food the user says they ate, with your nutrition estimate per item.',
     schema: S({ date: { type: 'string' }, slot: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack', 'drink'] }, description: { type: 'string' },
       items: { type: 'array', items: S({ name: { type: 'string' }, kcal: { type: 'number' }, protein: { type: 'number' }, carbs: { type: 'number' }, fat: { type: 'number' }, fiber: { type: 'number' }, probiotic: { type: 'boolean' } }) } }) },
-  log_workout: { description: 'Log a workout the user did.',
-    schema: S({ date: { type: 'string' }, type: { type: 'string', enum: ['run', 'strength', 'sport', 'mobility', 'walk', 'cross'] }, title: { type: 'string' }, distKm: { type: 'number' }, durationMin: { type: 'number' }, rpe: { type: 'number' }, notes: { type: 'string' } }) },
+  log_workout: { description: 'Log a workout the user did. activity: what it was (run, walk, bike, swim, elliptical, yoga…).',
+    schema: S({ date: { type: 'string' }, activity: { type: 'string', enum: WORKOUTS.map((w) => w.id) }, title: { type: 'string' }, distKm: { type: 'number', description: '0 if not said; swims and rows in km too' }, durationMin: { type: 'number' }, rpe: { type: 'number', description: '1-10, 0 if not said' }, notes: { type: 'string' } }) },
   log_checkin: { description: 'Log a morning check-in, symptoms or a body measurement. Use 0 or empty for anything the user did not mention. The app changes today’s plan when an answer calls for it (pain, a wound problem, illness…) and returns what changed: tell the user.',
     schema: S({ date: { type: 'string' }, weightKg: { type: 'number' }, sleepH: { type: 'number' }, bedtime: { type: 'string', description: 'HH:MM (24 h) they went to bed, empty if not said' }, wakeTime: { type: 'string', description: 'HH:MM they woke up, empty if not said' }, sleepQ: { type: 'integer', description: 'how well they slept, 1 poor to 5 great, 0 = not given' }, energy: { type: 'integer', description: '1-5, 0 = not given' }, soreness: { type: 'integer', description: '1-5, 0 = not given' }, waterL: { type: 'number' }, note: { type: 'string' },
       ill: { type: 'boolean' }, illType: { type: 'string', enum: ['', 'head', 'body'], description: 'head = cold symptoms above the neck only; body = fever, chest or stomach' },
@@ -60,7 +73,7 @@ Voice: honest, specific, short. Say what works and what doesn't, and end with th
 // ---------- the team ----------
 export const TEAM = {
   planner: { name: 'Training planner', tier: 'main', tools: ['get_data', 'set_week', 'edit_session', 'add_life_event', 'upsert_race'],
-    role: 'You are the training planner. You decide which days get runs, strength, sport and rest, and adjust the plan for life events and races. Change things with the tools rather than describing changes. After a change, report exactly what moved, in two sentences.',
+    role: 'You are the training planner. You decide which days get runs, strength, sport and rest, and adjust the plan for life events and races. Change things with the tools rather than describing changes: to swap in a different workout (a swim instead of a run, intervals instead of tempo) use edit_session replace with a workout kind, so it appears as a full session. After a change, report exactly what changed, in two sentences.',
     context: (c) => ({ profile: pick(c.profile, ['bodyGoal', 'focus', 'birthYear', 'schedule', 'sports', 'equipment', 'guardrails', 'medications', 'fitness', 'sessionMin']), week: c.week, goalRace: c.goalRace, races: c.races, events: c.events, planNext14: c.planNext14, planWarnings: c.planWarnings, recentWorkouts: c.last14?.workouts }) },
   nutrition: { name: 'Nutritionist', tier: 'main', tools: ['get_data', 'meal_ideas', 'set_targets'],
     role: 'You are the nutritionist. You look at what the user ate against their targets and suggest specific, simple next meals that fit their diet, allergies and pantry. Prefer meal_ideas over inventing recipes. Context.expenditure is what the user really burns, learned from food logs and weigh-ins: use it to judge whether targets fit, and mention the adaptive target in Progress when the formula is clearly off. Give numbers (kcal, protein, fiber). When something has to be bought, name which of their stores (context.shopping, main store first) is likely to have it, using foods and pack sizes common in their region.',
@@ -78,19 +91,41 @@ export const TEAM = {
 
 const LEAD = `You are the lead coach in Open Fitness Coach, an app for training, food and recovery. You talk with the user and lead a team of specialists:
 ${Object.entries(TEAM).map(([id, m]) => `- ${id}: ${m.name}. ${m.role.split('. ')[0].replace('You are the ', 'The ')}.`).join('\n')}
-Hand any job that reads or changes plan, food or log data to the right specialist with ask_team, with a clear, self-contained task (they don't see this conversation). Several specialists can work on one message (e.g. logger, then nutritionist). Answer simple questions yourself. Then reply to the user in a few short sentences: what was done, and the next step.`;
+Hand any job that reads or changes plan, food or log data, and any question that needs judgement about their training, food or health, to the right specialist with ask_team, with a clear, self-contained task (they don't see this conversation). Several specialists can work on one message (e.g. logger, then nutritionist). Set depth "deep" only for injuries or pain that changes training, switching the goal race, or replanning several weeks; "normal" otherwise. Answer greetings and simple app questions yourself. Then reply to the user in a few short sentences: what was done, and the next step.`;
 
 const pick = (o = {}, ks) => Object.fromEntries(ks.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const tool = (name) => ({ name, description: TOOLS[name].description, schema: TOOLS[name].schema });
 const ASK_TEAM = { name: 'ask_team', description: 'Give one specialist a job. Returns their report.',
-  schema: S({ member: { type: 'string', enum: Object.keys(TEAM) }, task: { type: 'string', description: 'The job, with every detail they need: dates, amounts, what the user said.' } }) };
+  schema: S({ member: { type: 'string', enum: Object.keys(TEAM) }, task: { type: 'string', description: 'The job, with every detail they need: dates, amounts, what the user said.' }, depth: { type: 'string', enum: ['normal', 'deep'] } }) };
+
+// ---------- routing, without a model call ----------
+// One clear job goes straight to that specialist; anything mixed, vague or conversational ("yes, do
+// it") goes to the lead coach. deep: injuries, race changes and big replans get the deep model.
+const Q = /\?|^(what|how|why|should|can|could|would|is|are|do|does|any|suggest|recommend|give|help|which|when|where)\b/;
+export function routeMessage(text = '') {
+  const t = text.toLowerCase().trim();
+  const question = Q.test(t);
+  const hits = new Set();
+  if (!question && /\b(ate|had|eaten|drank|breakfast|lunch|dinner|snack|slept|weigh(ed)?|weight was|logged?)\b/.test(t)) hits.add('logger');
+  if (!question && /\b(ran|walked|swam|rode|cycled|biked|rowed|lifted|did|finished)\b/.test(t) && /\b(\d+(\.\d+)?\s?(k|km|mi|miles?|min|mins|minutes?|m|laps|hours?|h)|workout|strength|session|yoga|pilates|class|run|swim|ride)\b/.test(t)) hits.add('logger');
+  if (/\b(move|moved|skip|swap|replace|reschedule|switch|travel|travelling|traveling|trip|away|vacation|holiday|busy|instead|rest day|my plan|this week|next week|tomorrow|tonight|weekend|can'?t (run|train|make it))\b/.test(t)) hits.add('planner');
+  if (question && /\b(eat|eating|meal|food|protein|calorie|kcal|carb|fiber|fibre|hungry|recipe|cook|grocer|snack|breakfast|lunch|dinner|pantry|macro)/.test(t)) hits.add('nutrition');
+  if (/\b(hurts?|pain|painful|sore|injur|sick|ill|fever|cold|flu|knee|ankle|shin|hip|scar|wound|tired|exhausted|fatigue|recovery|hrv)/.test(t)) hits.add('recovery');
+  if (/\b(race|races|marathon|half|10k|5k)\b/.test(t) && /\b(find|search|near|looking for|sign up|register|options)\b/.test(t)) hits.add('scout');
+  const deep = /\b(injur|replan|re-plan|whole plan|switch (my )?(a |goal )?race|change (my )?(goal|race)|drop out|defer|stress fracture|surgeon|doctor|physio)/.test(t) || (hits.has('recovery') && hits.has('planner')) || t.length > 600;
+  // A race decision with health in it needs both the planner and recovery: the lead coordinates.
+  const member = hits.size === 1 && !(deep && /\brace\b/.test(t)) ? [...hits][0] : null;
+  return { member, hits: [...hits], deep };
+}
 
 // ---------- the loop every member runs ----------
-async function runAgent({ system, tools, messages, handlers, onStep, purpose, tier, maxTurns = 6, who }) {
+const EFFORT = { quick: 'low', main: 'medium', deep: 'high' };
+async function runAgent({ system, tools, messages, handlers, onStep, purpose, tier, maxTurns = 6, who, used }) {
   let cost = 0, text = '';
   for (let i = 0; i < maxTurns; i++) {
-    const r = await turn({ tier, purpose, system, messages, tools, maxTokens: 12000, effort: 'medium' });
+    const r = await turn({ tier, purpose, system, messages, tools, maxTokens: 12000, effort: EFFORT[tier] || 'medium' });
     cost += r.costUsd;
+    used?.add(r.model);
     messages.push(...r.native);
     if (r.text) text = r.text;
     if (r.stop === 'max') { text += '\n(Cut off: ask a narrower question.)'; break; }
@@ -112,36 +147,50 @@ async function runAgent({ system, tools, messages, handlers, onStep, purpose, ti
   return { text, costUsd: cost };
 }
 
-// One specialist, one job. Used by the lead coach and directly by the app.
-export async function askMember(member, task, { ctx, handlers, onStep, schema } = {}) {
+// One specialist, one job. Used by the lead coach, by the router and directly by the app.
+// depth 'deep' runs it on the deep model.
+export async function askMember(member, task, { ctx, handlers, onStep, schema, depth = 'normal', used } = {}) {
   const m = TEAM[member];
   if (!m) throw new AiError('team', `No team member called ${member}`);
+  const tier = depth === 'deep' ? 'deep' : m.tier;
   const system = [`${m.role}\n\n${METHOD}`, `Today is ${today()}. Data you can see (JSON):\n${JSON.stringify(m.context(ctx || {}))}`];
-  onStep?.({ type: 'member', who: m.name, task });
+  onStep?.({ type: 'member', who: m.name, task, tier });
   if (schema) {
-    const r = await turn({ tier: m.tier, purpose: `team:${member}`, system, messages: [userMsg(task)], schema, maxTokens: 6000, effort: 'medium' });
+    const r = await turn({ tier, purpose: `team:${member}`, system, messages: [userMsg(task)], schema, maxTokens: 6000, effort: EFFORT[tier] });
+    used?.add(r.model);
     return { data: JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g, '')), costUsd: r.costUsd };
   }
-  return runAgent({ system, tools: m.tools.map(tool), messages: [userMsg(task)], handlers, onStep, purpose: `team:${member}`, tier: m.tier, who: m.name });
+  return runAgent({ system, tools: m.tools.map(tool), messages: [userMsg(task)], handlers, onStep, purpose: `team:${member}`, tier, who: m.name, used });
 }
 
-// The chat: lead coach + team. history = earlier turns as plain text [{ role, content }].
+// The chat. history = earlier turns as plain text [{ role, content }]. Returns { text, costUsd,
+// models (the models that answered), route ('planner', 'logger'… or 'lead') }.
 export async function coachChat({ history = [], userText, ctx, handlers, onStep }) {
+  const used = new Set();
+  const r0 = routeMessage(userText);
+  if (r0.member) {
+    // One clear job: straight to the specialist, with the last exchange for context.
+    const recent = history.slice(-2).map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${String(m.content).slice(0, 600)}`).join('\n');
+    const task = `${recent ? `Earlier in the chat:\n${recent}\n\n` : ''}The user says: "${userText}"\nDo what they ask with your tools, then reply to them directly, in a few short sentences: what you did and the next step.`;
+    const r = await askMember(r0.member, task, { ctx, handlers, onStep, depth: r0.deep ? 'deep' : 'normal', used });
+    onStep?.({ type: 'text', text: r.text });
+    return { text: r.text, costUsd: r.costUsd, models: [...used], route: r0.member, deep: r0.deep };
+  }
   let teamCost = 0;
   const leadHandlers = {
     get_data: handlers.get_data,
     save_coach_note: handlers.save_coach_note,
-    ask_team: async ({ member, task }) => {
-      const r = await askMember(member, task, { ctx, handlers, onStep });
+    ask_team: async ({ member, task, depth }) => {
+      const r = await askMember(member, task, { ctx, handlers, onStep, depth: depth === 'deep' || r0.deep ? 'deep' : 'normal', used });
       teamCost += r.costUsd;
       return { report: r.text };
     },
   };
   const messages = [...history.map((m) => textMsg(m.role, m.content)), userMsg(userText)];
   const system = [`${LEAD}\n\n${METHOD}`, `Today is ${today()}. Overview of the user's data (JSON):\n${JSON.stringify({ profile: pick(ctx.profile, ['name', 'bodyGoal', 'focus', 'units', 'guardrails', 'medications', 'diet', 'sports']), goalRace: ctx.goalRace, targetsToday: ctx.targetsToday, planNext7: ctx.planNext14?.slice(0, 10), planWarnings: ctx.planWarnings })}`];
-  const r = await runAgent({ system, tools: [ASK_TEAM, tool('get_data'), tool('save_coach_note')], messages, handlers: leadHandlers, onStep, purpose: 'coach', tier: 'main', who: 'Coach', maxTurns: 6 });
+  const r = await runAgent({ system, tools: [ASK_TEAM, tool('get_data'), tool('save_coach_note')], messages, handlers: leadHandlers, onStep, purpose: 'coach', tier: 'quick', who: 'Coach', maxTurns: 6, used });
   onStep?.({ type: 'text', text: r.text });
-  return { text: r.text, costUsd: r.costUsd + teamCost };
+  return { text: r.text, costUsd: r.costUsd + teamCost, models: [...used], route: 'lead' };
 }
 
 // ---------- the first week, drafted by the training planner ----------
@@ -160,7 +209,7 @@ Use only days they can train. Put the long run on a day with time (usually the w
 
 // ---------- weekly review ----------
 export async function reviewNarrative(review, ctx) {
-  const r = await turn({ tier: 'main', purpose: 'review', maxTokens: 8000, effort: 'medium',
+  const r = await turn({ tier: 'deep', purpose: 'review', maxTokens: 8000, effort: 'medium',
     system: [`You are the lead coach in Open Fitness Coach.\n\n${METHOD}`, `Today is ${today()}. Data (JSON):\n${JSON.stringify({ profile: pick(ctx.profile, ['bodyGoal', 'focus', 'guardrails', 'diet']), goalRace: ctx.goalRace, planWarnings: ctx.planWarnings })}`],
     messages: [userMsg(`Write my weekly review in under 180 words: grade, the one thing that went best, the one thing costing me most, and exactly what to change next week (food + training). Data:\n${JSON.stringify(review)}`)] });
   return { text: r.text, costUsd: r.costUsd };

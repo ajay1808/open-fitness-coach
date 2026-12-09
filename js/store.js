@@ -135,9 +135,41 @@ export function shards() { return [...new Set([...mem.values()].map(shardOf))]; 
 // ---- writes ----
 export async function put(rec, { silent = false } = {}) { return (await putMany([rec], { silent }))[0]; }
 
+// ---------- undo ----------
+// record() starts noting what each record looked like before it changed; stop() returns an undo()
+// that puts every one of them back (records that didn't exist are removed). Used for "Undo" after
+// logging, moving and deleting, and after each AI coach answer.
+// skip: record kinds to leave out (AI spend records stay when an AI answer is undone).
+const recorders = new Set();
+const remember = (rec) => { for (const r of recorders) if (!r.has(rec.id) && !r.skip.has(rec.kind)) r.set(rec.id, mem.get(rec.id) || null); };
+export function record({ skip = [] } = {}) {
+  const seen = new Map();
+  seen.skip = new Set(skip);
+  recorders.add(seen);
+  return {
+    stop() {
+      recorders.delete(seen);
+      const changes = [...seen.entries()].filter(([id, prev]) => JSON.stringify(prev) !== JSON.stringify(mem.get(id) || null));
+      if (!changes.length) return null;
+      return async () => {
+        const back = changes.filter(([, prev]) => prev && !prev.deleted).map(([, prev]) => prev);
+        if (back.length) await putMany(back);
+        for (const [id, prev] of changes) if (!prev || prev.deleted) await remove(id);
+      };
+    },
+    count: () => seen.size,
+  };
+}
+// Run fn and return { result, undo } (undo is null when nothing changed).
+export async function undoable(fn) {
+  const r = record();
+  try { const result = await fn(); return { result, undo: r.stop() }; } catch (e) { r.stop(); throw e; }
+}
+
 export async function putMany(recs, { silent = false } = {}) {
   const ts = nowIso();
   const out = recs.map((r) => ({ ...r, id: r.id || uid(r.kind || 'r'), updatedAt: ts }));
+  if (recorders.size) for (const r of out) remember(r);
   const touched = new Set();
   for (const r of out) {
     const prev = mem.get(r.id);
@@ -155,6 +187,7 @@ export async function putMany(recs, { silent = false } = {}) {
 export async function remove(id) {
   const r = mem.get(id);
   if (!r) return;
+  if (recorders.size) remember(r);
   const tomb = { id: r.id, kind: r.kind, date: r.date, deleted: true, updatedAt: nowIso() };
   mem.set(id, tomb);
   await persist([tomb], new Set([shardOf(tomb)]));

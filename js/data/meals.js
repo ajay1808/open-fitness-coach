@@ -67,6 +67,12 @@ export const MEALS = [
   M('s-hummus-veg', 'Hummus with veggies + roasted chickpeas', ['snack'], [['hummus', 2], ['salad-veg', 1], ['roasted-chana', 0.5]], { prep: 3 }),
   M('s-soy-banana', 'Soy milk + banana', ['snack'], [['soy-milk', 1], ['banana', 1]], { prep: 1 }),
   M('s-kimchi-edamame', 'Edamame + kimchi', ['snack'], [['edamame', 1], ['kimchi', 1]], { cuisine: 'asian', prep: 3 }),
+  // Fuel: carb-forward and easy on the stomach (less fiber and fat) for long-run and race days.
+  M('b-idli-banana', 'Idli + Greek yogurt + banana', ['breakfast'], [['idli', 4], ['greek-yogurt-nf', 1], ['banana', 1]], { cuisine: 'indian', prep: 10, fuel: true }),
+  M('l-curd-rice-paneer', 'Curd rice + paneer tikka + cucumber', ['lunch', 'dinner'], [['basmati-rice', 1.5], ['curd', 1], ['paneer', 1.5], ['salad-veg', 0.5]], { cuisine: 'indian', prep: 20, fuel: true }),
+  M('d-egg-fried-rice', 'Egg fried rice with peas & veg', ['lunch', 'dinner'], [['basmati-rice', 1.5], ['egg', 2], ['egg-whites', 1], ['mixed-veg', 0.5], ['olive-oil', 0.5]], { cuisine: 'asian', prep: 15, fuel: true }),
+  M('d-tofu-potato-curry', 'Tofu & potato curry with basmati rice', ['lunch', 'dinner'], [['tofu-firm', 1.5], ['potato', 1], ['basmati-rice', 1], ['spinach', 0.5]], { cuisine: 'indian', prep: 25, fuel: true }),
+  M('s-roll-pb-banana', 'Ciabatta roll + peanut butter + banana', ['snack', 'breakfast'], [['ciabatta-roll', 1], ['peanut-butter', 0.5], ['banana', 1]], { prep: 3, fuel: true }),
 ];
 
 // How to make each one: short steps a beginner can follow. Amounts are in the ingredient list.
@@ -125,6 +131,11 @@ export const STEPS = {
   's-hummus-veg': ['Slice the vegetables and dip them in the hummus; sprinkle the roasted chickpeas on top.'],
   's-soy-banana': ['Have the soy milk with the banana, or blend them together.'],
   's-kimchi-edamame': ['Cook the edamame for 3–4 minutes, let it cool a little, and serve with the kimchi.'],
+  'b-idli-banana': ['Steam the idlis (or warm store-bought ones for a minute).', 'Serve with the yogurt and a sliced banana. Eat it 2–3 hours before a long run or race.'],
+  'l-curd-rice-paneer': ['Mix warm cooked rice with the curd and a pinch of salt; temper with mustard seeds and curry leaves in a little oil if you like.', 'Cube the paneer, toss with chili powder, turmeric and a little yogurt, and grill or pan-sear until golden.', 'Serve with sliced cucumber.'],
+  'd-egg-fried-rice': ['Use cold cooked rice if you have it. Heat the oil, scramble the eggs and egg whites, and set them aside.', 'Stir-fry the vegetables for 3 minutes, add the rice and a splash of soy sauce, and fry until hot.', 'Stir the eggs back in.'],
+  'd-tofu-potato-curry': ['Cube the tofu and potato. Fry onion, garlic, ginger and curry powder in a little oil.', 'Add the potato, a cup of water or tomato passata and simmer 12 minutes; add the tofu and spinach for the last 5.', 'Serve over rice.'],
+  's-roll-pb-banana': ['Split the roll, spread the peanut butter and add the sliced banana. A good snack 1–2 hours before a long run.'],
 };
 for (const m of MEALS) m.steps = STEPS[m.id] || [];
 

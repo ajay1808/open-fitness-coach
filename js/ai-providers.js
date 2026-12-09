@@ -12,16 +12,25 @@ export const PROVIDERS = {
   anthropic: { id: 'anthropic', name: 'Claude', company: 'Anthropic', hint: 'sk-ant-…', host: 'api.anthropic.com',
     keysUrl: 'https://platform.claude.com/settings/keys', pricingUrl: 'https://claude.com/pricing#api', billing: 'platform.claude.com → Billing',
     signupUrl: 'https://platform.claude.com/', billingUrl: 'https://platform.claude.com/settings/billing',
-    prefer: { main: ['claude-opus-5-5', 'claude-sonnet-5-5'], quick: ['claude-haiku-5-5', 'claude-sonnet-5-5'] } },
+    prefer: { main: ['claude-sonnet-5-5', 'claude-opus-5-5'], quick: ['claude-haiku-5-5', 'claude-sonnet-5-5'], deep: ['claude-opus-5-5', 'claude-sonnet-5-5'] } },
   openai: { id: 'openai', name: 'OpenAI (GPT)', company: 'OpenAI', hint: 'sk-…', host: 'api.openai.com',
     keysUrl: 'https://platform.openai.com/api-keys', pricingUrl: 'https://openai.com/api/pricing/', billing: 'platform.openai.com → Billing',
     signupUrl: 'https://platform.openai.com/signup', billingUrl: 'https://platform.openai.com/settings/organization/billing/overview',
-    prefer: { main: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra'], quick: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.4-mini', 'gpt-5-mini'] } },
+    prefer: { main: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra'], quick: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.4-mini', 'gpt-5-mini'], deep: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-5.5'] } },
   gemini: { id: 'gemini', name: 'Gemini', company: 'Google', hint: 'AIza…', host: 'generativelanguage.googleapis.com',
     keysUrl: 'https://aistudio.google.com/apikey', pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing', billing: 'aistudio.google.com → Billing',
     signupUrl: 'https://aistudio.google.com/apikey', billingUrl: 'https://aistudio.google.com/apikey',
-    prefer: { main: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.1-pro-preview'], quick: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] } },
+    prefer: { main: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.1-pro-preview'], quick: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'], deep: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.1-pro-preview'] } },
 };
+
+// Models picked earlier stay picked when the key can still use them. Picks from before the app
+// routed jobs by difficulty (no "deep") used the top model for everything: that one becomes the
+// deep model and everyday coaching moves to the balanced default.
+export function keepKnown(ids, known, picks) {
+  const k = { ...(known || {}) };
+  if (k.main && !k.deep) { k.deep = k.main; if (k.main === picks.deep) delete k.main; }
+  return Object.fromEntries(Object.entries(picks).map(([t, d]) => [t, k[t] && ids.includes(k[t]) ? k[t] : d]));
+}
 
 export function detectProvider(key = '') {
   const k = key.trim();
@@ -63,9 +72,9 @@ const anthropic = {
   },
   pickDefaults(models, known) {
     const ids = models.map((m) => m.id);
-    const main = ['claude-opus-5-5', 'claude-sonnet-5-5'].find((x) => ids.includes(x)) || ids.find((x) => /opus/.test(x)) || ids[0];
-    const quick = ['claude-haiku-5-5', 'claude-sonnet-5-5'].find((x) => ids.includes(x)) || main;
-    return { main: known?.main && ids.includes(known.main) ? known.main : main, quick: known?.quick && ids.includes(known.quick) ? known.quick : quick };
+    const pref = (k) => PROVIDERS.anthropic.prefer[k].find((x) => ids.includes(x));
+    const main = pref('main') || ids.find((x) => /sonnet/.test(x)) || ids[0];
+    return keepKnown(ids, known, { main, quick: pref('quick') || ids.find((x) => /haiku/.test(x)) || main, deep: pref('deep') || ids.find((x) => /opus/.test(x)) || main });
   },
   user(parts) {
     return { role: 'user', content: parts.map((p) => (p.type === 'image' ? { type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } } : { type: 'text', text: p.text })) };
@@ -77,8 +86,10 @@ const anthropic = {
   async turn({ key, model, system, messages, tools, schema, webSearch, maxTokens = 8000, effort }) {
     const { Anthropic, c } = await anthropicClient(key);
     const params = {
-      model, max_tokens: maxTokens, messages,
-      system: system.map((s, i) => ({ type: 'text', text: s, ...(i === 0 ? { cache_control: { type: 'ephemeral' } } : {}) })),
+      model, max_tokens: maxTokens, messages: cacheTail(messages),
+      // Cache breakpoints: the fixed instructions, the data block, and the conversation so far, so
+      // each step of a tool loop re-reads them at a tenth of the price.
+      system: system.map((s, i) => ({ type: 'text', text: s, ...(i === 0 || i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) })),
       output_config: { ...(effort ? { effort } : {}), ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
       ...(tools?.length || webSearch ? { tools: [...(tools || []).map((t) => ({ name: t.name, description: t.description, input_schema: t.schema, strict: true })), ...(webSearch ? [{ type: 'web_search_20260209', name: 'web_search', max_uses: 6 }] : [])] } : {}),
     };
@@ -104,6 +115,16 @@ const anthropic = {
     };
   },
 };
+
+// The last message gets a cache breakpoint (a copy: the conversation itself is left as it is).
+function cacheTail(messages) {
+  if (!messages.length) return messages;
+  const last = messages[messages.length - 1];
+  const content = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content.map((b) => ({ ...b }));
+  if (!content.length) return messages;
+  content[content.length - 1] = { ...content[content.length - 1], cache_control: { type: 'ephemeral' } };
+  return [...messages.slice(0, -1), { ...last, content }];
+}
 
 // ---------------------------------------------------------------- shared REST helper
 async function rest(provider, url, { key, body, method = body ? 'POST' : 'GET' }) {
@@ -158,7 +179,7 @@ const openai = {
     const pref = (k) => PROVIDERS.openai.prefer[k].find((x) => ids.includes(x));
     const main = pref('main') || list.find((m) => !small.test(m.id) && !/\d{4}-\d{2}-\d{2}|astra|pro/.test(m.id))?.id || list[0]?.id;
     const quick = pref('quick') || list.find((m) => /mini|luna/.test(m.id) && !/\d{4}-\d{2}-\d{2}/.test(m.id))?.id || main;
-    return { main: known?.main && ids.includes(known.main) ? known.main : main, quick: known?.quick && ids.includes(known.quick) ? known.quick : quick };
+    return keepKnown(ids, known, { main, quick, deep: pref('deep') || main });
   },
   user(parts) {
     return { role: 'user', content: parts.map((p) => (p.type === 'image' ? { type: 'input_image', image_url: `data:${p.mediaType};base64,${p.data}` } : { type: 'input_text', text: p.text })) };
@@ -218,7 +239,7 @@ const gemini = {
     const pref = (k) => PROVIDERS.gemini.prefer[k].find((x) => ids.includes(x));
     const main = pref('main') || list.find((m) => /pro|neon/.test(m.id) && !/\d{4}-\d{2}-\d{2}|exp/.test(m.id))?.id || list.find((m) => /pro/.test(m.id))?.id || list[0]?.id;
     const quick = pref('quick') || list.find((m) => /flash/.test(m.id) && !/lite|exp|\d{4}-\d{2}-\d{2}/.test(m.id))?.id || list.find((m) => /flash/.test(m.id))?.id || main;
-    return { main: known?.main && ids.includes(known.main) ? known.main : main, quick: known?.quick && ids.includes(known.quick) ? known.quick : quick };
+    return keepKnown(ids, known, { main, quick, deep: pref('deep') || main });
   },
   user(parts) {
     return { role: 'user', parts: parts.map((p) => (p.type === 'image' ? { inlineData: { mimeType: p.mediaType, data: p.data } } : { text: p.text })) };

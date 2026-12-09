@@ -66,6 +66,10 @@ const P = {
   shoe: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
   book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  waves: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   award: '<circle cx="12" cy="8" r="6"/><path d="M15.48 12.89 17 22l-5-3-5 3 1.52-9.11"/>',
 };
 export const icon = (name, size = 22, cls = '') => raw(`<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.info}</svg>`);
@@ -133,7 +137,7 @@ export function sheet({ title, body, footer = null, onMount = null, onClose = nu
       el.classList.remove('open'); scrim.classList.remove('open');
       const i = openSheets.indexOf(api); if (i >= 0) openSheets.splice(i, 1);
       setTimeout(() => { el.remove(); scrim.remove(); if (!openSheets.length) document.body.style.overflow = ''; }, 320);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey); removeEventListener('hashchange', onRoute);
       prevFocus?.focus?.({ preventScroll: true });
       onClose?.(result);
     },
@@ -142,6 +146,10 @@ export function sheet({ title, body, footer = null, onMount = null, onClose = nu
   };
   const onKey = (e) => { if (e.key === 'Escape' && openSheets.at(-1) === api) api.close(); };
   document.addEventListener('keydown', onKey);
+  // Going to another screen (back button, a link) closes the sheet; a change of ?options doesn't.
+  const route = () => location.hash.split('?')[0], at = route();
+  const onRoute = () => { if (route() !== at) api.close(); };
+  addEventListener('hashchange', onRoute);
   scrim.addEventListener('click', () => api.close());
   el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) api.close(); });
   openSheets.push(api);
@@ -182,7 +190,7 @@ export function formData(form) {
 }
 
 // Segmented control: <div class="seg" data-seg="name">…buttons with data-v
-export const seg = (name, options, value) => html`<div class="seg" role="radiogroup" data-seg="${name}">${options.map(([v, l]) => html`<button type="button" role="radio" aria-checked="${String(v) === String(value)}" class="${String(v) === String(value) ? 'on' : ''}" data-v="${v}">${l}</button>`)}</div>`;
+export const seg = (name, options, value) => html`<div class="seg ${options.every(([, l]) => String(l).length <= 7) ? 'short' : ''}" role="radiogroup" data-seg="${name}">${options.map(([v, l]) => html`<button type="button" role="radio" aria-checked="${String(v) === String(value)}" class="${String(v) === String(value) ? 'on' : ''}" data-v="${v}">${l}</button>`)}</div>`;
 export function bindSegs(root, onChange) {
   root._segChange = onChange;
   if (root._segBound) return;

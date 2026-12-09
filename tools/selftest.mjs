@@ -245,7 +245,7 @@ console.log('personas (tools/personas.mjs)');
     eq(runs['weight-loss'].byType.run || 0, 0, 'no runs when no run days:');
     ok(runs.marathoner.meta.warnings.length === 0, `experienced marathoner gets no build warning: ${runs.marathoner.meta.warnings}`);
     ok(runs.marathoner.firstWeek.filter((s) => s.subtype === 'easy').every((s) => s.targets.durationMin >= 40), 'experienced easy runs ≥ 40 min');
-    ok(runs['first-5k'].longs[0] <= 4 && runs['first-5k'].firstWeek.every((s) => !s.targets?.durationMin || s.targets.durationMin <= 30), 'beginner starts small');
+    ok(runs['first-5k'].longs[0] <= 4 && runs['first-5k'].firstWeek.filter((s) => s.type === 'run').every((s) => !s.targets?.durationMin || s.targets.durationMin <= 30), 'beginner runs start small');
     ok(runs['first-5k'].meta.warnings.length === 0, `beginner 5K over 12 weeks needs no warning: ${runs['first-5k'].meta.warnings}`);
     const wl = runs['weight-loss'].targets.training.protein;
     ok(wl[1] <= 180, `protein follows lean mass at BMI 31, got ${wl}`);
@@ -524,6 +524,7 @@ console.log('AI providers and coach team (mocked APIs)');
   await test('OpenAI: key check, lead coach hands a meal to the logger, tool results round-trip', async () => {
     await reset();
     const bodies = [];
+    let leadCalls = 0;
     globalThis.fetch = async (url, opt = {}) => {
       const u = String(url);
       ok(opt.headers.authorization === 'Bearer sk-test-0123456789abcdefghij', 'bearer key');
@@ -534,6 +535,8 @@ console.log('AI providers and coach team (mocked APIs)');
       const usage = { input_tokens: 1000, output_tokens: 100, input_tokens_details: { cached_tokens: 200 } };
       if (/Say hello/.test(JSON.stringify(b.input))) return reply({ model: b.model, status: 'completed', output: [{ type: 'message', id: 'm0', content: [{ type: 'output_text', text: 'Welcome aboard.' }] }], usage });
       if (isLead(b.instructions)) {
+        leadCalls++;
+        ok(b.model === 'gpt-9-mini', 'the lead coach runs on the quick model');
         ok(b.tools.some((t) => t.name === 'ask_team' && t.strict && t.parameters.required.includes('member')), 'lead has ask_team');
         ok(!b.tools.some((t) => t.name === 'log_meal'), 'lead cannot log meals itself');
         if (!outputs.length) return reply({ model: b.model, output: [{ type: 'reasoning', id: 'rs1', encrypted_content: 'xyz', summary: [] }, { type: 'function_call', call_id: 'call_1', name: 'ask_team', arguments: JSON.stringify({ member: 'logger', task: 'Log lunch: bean burrito bowl' }) }], usage });
@@ -552,14 +555,19 @@ console.log('AI providers and coach team (mocked APIs)');
       eq([r.provider, r.models.main, r.models.quick], ['openai', 'gpt-9-sol', 'gpt-9-mini'], 'defaults from the model list');
       ai.setPrice('gpt-9-sol', { in: 2, out: 10 });
       const steps = [];
-      const out = await ai.coachChat({ history: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello' }], userText: 'Had a bean burrito bowl for lunch', ctx: app.aiContext(), handlers: app.aiHandlers(), onStep: (s) => steps.push(s) });
+      const out = await ai.coachChat({ history: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello' }], userText: 'Had a bean burrito bowl for lunch, and I am away Saturday', ctx: app.aiContext(), handlers: app.aiHandlers(), onStep: (s) => steps.push(s) });
       ok(/Logged your lunch/.test(out.text), 'final reply');
+      ok(out.route === 'lead' && leadCalls === 2, 'a mixed message goes through the lead coach');
       eq(store.all('meal').map((m) => m.text), ['bean burrito bowl'], 'meal logged by the logger');
       ok(steps.some((s) => s.type === 'member' && s.who === 'Logger') && steps.some((s) => s.type === 'tool' && s.who === 'Logger' && s.name === 'log_meal'), 'steps show who did what');
       ok(bodies[0].input[0].role === 'user' && bodies[0].input[1].role === 'assistant', 'earlier chat passed as text');
       const s = ai.spend();
       ok(s.unpriced >= 1 && s.unpricedModels.includes('gpt-9-mini'), 'unpriced model counted, not guessed');
-      ok(s.month > 0, 'priced model costed');
+      // One clear job skips the lead coach: straight to the logger, on the quick model.
+      const before = leadCalls;
+      const direct = await ai.coachChat({ userText: 'Had a bean burrito bowl for lunch', ctx: app.aiContext(), handlers: app.aiHandlers() });
+      ok(leadCalls === before && direct.route === 'logger' && /Logged lunch/.test(direct.text), 'a plain meal goes straight to the logger');
+      eq(direct.models, ['gpt-9-mini'], 'answered by the quick model only:');
     } finally { globalThis.fetch = realFetch; }
   });
 
@@ -577,7 +585,8 @@ console.log('AI providers and coach team (mocked APIs)');
       const sys = b.systemInstruction.parts[0].text;
       const responses = b.contents.flatMap((c) => c.parts).filter((p) => p.functionResponse);
       if (isLead(sys)) {
-        if (!responses.length) return reply({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'ask_team', args: { member: 'planner', task: 'Move Saturday long run to Sunday' } }, thoughtSignature: 'sig-1' }] }, finishReason: 'STOP' }], usageMetadata });
+        ok(/models\/gemini-9-flash:/.test(u), `the lead coach runs on the quick model (${u})`);
+        if (!responses.length) return reply({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'ask_team', args: { member: 'planner', task: 'Move Saturday long run to Sunday', depth: 'normal' } }, thoughtSignature: 'sig-1' }] }, finishReason: 'STOP' }], usageMetadata });
         sawSignature = b.contents.some((c) => c.role === 'model' && c.parts.some((p) => p.thoughtSignature === 'sig-1'));
         ok(responses[0].functionResponse.name === 'ask_team', 'function response named');
         return reply({ candidates: [{ content: { role: 'model', parts: [{ text: 'Done: long run is on Sunday.' }] }, finishReason: 'STOP' }], usageMetadata });
@@ -593,7 +602,7 @@ console.log('AI providers and coach team (mocked APIs)');
     try {
       const r = await ai.connectKey('AIzaTest0123456789abcdefghijklmnop');
       eq([r.provider, r.models.main, r.models.quick], ['gemini', 'gemini-9-pro', 'gemini-9-flash']);
-      const out = await ai.coachChat({ userText: 'Move my long run to Sunday', ctx: app.aiContext(), handlers: app.aiHandlers() });
+      const out = await ai.coachChat({ userText: 'Sunday works better for the long one', ctx: app.aiContext(), handlers: app.aiHandlers() });
       ok(/Sunday/.test(out.text), 'final reply');
       ok(sawSignature, 'thought signature sent back');
       const p = store.profile();
@@ -706,6 +715,140 @@ console.log('race day, injury risk, report card, pantry, reminders, languages');
       ['Hoy', '3 semanas', '1 semana', 'Peso (lb)', 'Hecho.', 'Not a known string']);
     await i18n.use('en', { save: false });
     eq(i18n.t('Today'), 'Today');
+  });
+}
+
+console.log('logging, undo, swaps and coach edits');
+{
+  const app = await import('../js/app.js');
+  const { today: td } = await import('../js/lib/dates.js');
+  const { routeMessage } = await import('../js/ai-team.js');
+  const { substitutes, activeKcal, WORKOUT_BY_ID, WORKOUTS } = await import('../js/data/activities.js');
+  const { buildSession, stepsMinutes } = await import('../js/engine/sessions.js');
+  const { adaptDay } = await import('../js/engine/adapt.js');
+  const t = td(), later = addDays(t, 2);
+  const seed = async (o = {}) => {
+    await store.wipe();
+    await store.put(profile({ onboarded: true, equipment: ['db', 'mat', 'gym'], ...o }));
+    await store.putMany([
+      { kind: 'plan', id: `plan-${t}-run`, date: t, type: 'run', subtype: 'easy', title: 'Easy run 30 min', status: 'planned', source: 'engine', phase: 'Base', targets: { durationMin: 30 } },
+      { kind: 'plan', id: `plan-${later}-str`, date: later, type: 'strength', title: 'Strength B', status: 'planned', source: 'engine', phase: 'Base', exercises: [] },
+    ]);
+  };
+  const live = (d) => app.planFor(d).filter((s) => s.status !== 'moved');
+  await test('logging a later session today moves it here and swaps; undo puts everything back', async () => {
+    await seed();
+    const { result: w, undo } = await store.undoable(() => app.logWorkout({ date: t, type: 'strength', title: 'Strength B', planId: `plan-${later}-str`, durationMin: 40 }));
+    ok(w.swap && w.swap.to === later, 'today’s run swapped to the strength day');
+    ok(live(t).some((s) => s.type === 'strength' && s.status === 'done' && s.workoutId === w.id), 'strength done today');
+    ok(live(later).some((s) => s.type === 'run' && s.status === 'planned'), 'run now on the later day');
+    await undo();
+    eq(store.all('workout').length, 0, 'workout removed by undo:');
+    eq(live(t).map((s) => [s.type, s.status]), [['run', 'planned']], 'today back to the run:');
+    eq(live(later).map((s) => [s.type, s.status]), [['strength', 'planned']], 'strength back on its day:');
+  });
+  await test('a workout logged on the wrong session moves to the right one', async () => {
+    await seed();
+    const w = await app.logWorkout({ date: t, type: 'strength', title: 'Strength B', planId: `plan-${later}-str` });
+    const r = await app.updateWorkout(w, { type: 'run', title: 'Easy run', planId: `plan-${t}-run`, run: { distKm: 5, timeSec: 1800 } });
+    eq(live(t).map((s) => [s.type, s.status, s.workoutId === r.id]), [['run', 'done', true]], 'today’s run done:');
+    eq(live(later).map((s) => [s.type, s.status]), [['strength', 'planned']], 'strength planned again on its day:');
+    await app.deleteWorkout(r);
+    eq(live(t).map((s) => s.status), ['planned'], 'deleting the workout un-does the run:');
+  });
+  await test('moving and putting back a session', async () => {
+    await seed();
+    const copy = await app.editSession({ id: `plan-${t}-run`, action: 'move', toDate: later });
+    ok(copy.movedFrom === `plan-${t}-run` && live(t).length === 0, 'moved');
+    await app.restoreSession(store.get(`plan-${t}-run`));
+    eq(live(t).map((s) => s.id), [`plan-${t}-run`], 'put back:');
+    ok(!store.get(copy.id), 'copy gone');
+  });
+  await test('coach edits build full sessions, and guardrails can say no', async () => {
+    await seed();
+    const r = await app.editSession({ id: `plan-${t}-run`, action: 'replace', spec: { kind: 'intervals' } });
+    ok(r.steps?.length === 3 && r.steps[1].reps >= 4 && r.targets.durationMin > 30 && r.runKind === 'intervals', 'intervals with steps and time');
+    ok(r.original?.title === 'Easy run 30 min' && r.source === 'coach', 'original kept for put back');
+    const x = await app.editSession({ id: `plan-${t}-run`, action: 'replace', spec: { kind: 'cross', activity: 'swim', durationMin: 40 } });
+    ok(x.type === 'cross' && x.activity === 'swim' && x.steps.length === 3 && x.notes.some((n) => /pool/.test(n)), 'a swim, with a note that it needs a pool');
+    const back = await app.restoreSession(store.get(`plan-${t}-run`));
+    eq([back.title, back.type], ['Easy run 30 min', 'run'], 'put back:');
+    const s = await app.editSession({ id: `plan-${later}-str`, action: 'replace', spec: { kind: 'strength-lower' } });
+    ok(s.exercises.length >= 4 && s.kind === 'plan', 'strength replacement has exercises and stays a plan record');
+    await store.put({ ...store.profile(), guardrails: [{ templateId: 'tailbone-wound', start: addDays(t, -10) }] });
+    let msg = '';
+    try { await app.editSession({ id: `plan-${t}-run`, action: 'replace', spec: { kind: 'cross', activity: 'bike' } }); } catch (e) { msg = e.message; }
+    ok(/blocked/.test(msg) && /elliptical/.test(msg), `bike refused with options: ${msg}`);
+    const add = await app.editSession({ date: later, action: 'add', spec: { kind: 'cross', activity: 'elliptical', durationMin: 30 } });
+    ok(add.date === later && add.activity === 'elliptical', 'added a session');
+  });
+  await test('substitutes respect guardrails, impact and equipment', () => {
+    const subs = substitutes({ avoid: new Set(['seated', 'cleft-friction']), equipment: ['gym'], maxImpact: 1 }).filter((x) => x.ok).map((x) => x.kind.id);
+    ok(subs[0] === 'elliptical' && !subs.includes('bike') && !subs.includes('row') && !subs.includes('pool-run'), `subs: ${subs}`);
+    const day = [{ id: 'a', kind: 'plan', date: t, type: 'run', subtype: 'quality', title: 'Tempo', status: 'planned', targets: { durationMin: 40 } }];
+    const c = adaptDay(day, { mode: 'no-impact', avoid: ['running', 'impact'] }, { equipment: ['pool', 'gym'] });
+    ok(c[0].after.type === 'cross' && c[0].after.activity === 'pool-run' && c[0].after.steps?.length, `knee pain → pool running: ${c[0].change}`);
+    eq(Math.round(stepsMinutes([{ z: 'easy', min: 10 }, { z: 'threshold', min: 6, reps: 3, rest: { min: 2, z: 'jog' } }])), 32);
+  });
+  await test('workout catalog: every entry is complete; calories scale with time and effort', () => {
+    ok(WORKOUTS.length >= 35 && WORKOUTS.every((w) => w.met > 1 && w.label && w.icon && w.group), 'complete entries');
+    const a = activeKcal(WORKOUT_BY_ID.swim, { min: 45, kg: 70, rpe: 5 }), b = activeKcal(WORKOUT_BY_ID.swim, { min: 45, kg: 70, rpe: 8 });
+    ok(a > 300 && a < 500 && b > a, `swim 45 min: ${a} / ${b} kcal`);
+  });
+  await test('chat messages with one job skip the lead coach', () => {
+    eq(['had dal and rice for lunch', 'swap thursday’s run for a swim', 'what should I eat for dinner?', 'yes, do it', 'my knee hurts, should I switch my race?'].map((x) => routeMessage(x).member),
+      ['logger', 'planner', 'nutrition', null, null]);
+    ok(routeMessage('my knee hurts, should I switch my race?').deep, 'injury + race change → deep model');
+  });
+  await test('models picked before routing: the top model becomes deep, coaching gets the balanced one', async () => {
+    const ai = await import('../js/ai.js');
+    store.setLocal('aiKeys', { anthropic: 'sk-ant-test' }); store.setLocal('aiProvider', 'anthropic');
+    store.setLocal('aiModels', { anthropic: { main: 'claude-opus-5-5', quick: 'claude-haiku-5-5' } });
+    const m = ai.models('anthropic');
+    eq([m.quick, m.main, m.deep], ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    store.setLocal('aiModels', { anthropic: { main: 'claude-sonnet-5-5', quick: 'claude-sonnet-5-5' } });
+    const k = ai.models('anthropic');
+    eq([k.quick, k.main, k.deep], ['claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5'], 'an explicit choice stays:');
+    store.setLocal('aiKeys', null); store.setLocal('aiProvider', null); store.setLocal('aiModels', null);
+  });
+  await test('food: carbs follow the day, fat never under 20%, protein spread over meals', async () => {
+    const { nutrientsToWatch } = await import('../js/engine/targets.js');
+    const p = profile({ weightKg: 70, heightCm: 175, birthYear: 1995 });
+    const d = Object.fromEntries(['rest', 'training', 'long'].map((k) => [k, dailyTargets(p, { dayType: k })]));
+    ok(d.rest.carbs[0] < d.training.carbs[0] && d.training.carbs[0] < d.long.carbs[0], `carbs rise with training: ${d.rest.carbs} / ${d.training.carbs} / ${d.long.carbs}`);
+    for (const t of Object.values(d)) ok(t.fat[0] * 9 >= t.kcal[0] * 0.195, `fat floor ${t.fat[0]} g at ${t.kcal[0]} kcal`);
+    ok(d.training.proteinPerMeal >= 25 && d.training.proteinPerMeal <= 32, `about 0.4 g/kg a meal: ${d.training.proteinPerMeal}`);
+    const plan = planDay({ targets: d.long, diet: { pattern: 'lacto-ovo' } });
+    ok(plan.totals.carbs >= d.long.carbs[0] * 0.95, `long-run day plan has the carbs: ${plan.totals.carbs} vs ${d.long.carbs}`);
+    ok(plan.totals.fiber <= d.long.fiber[1] + 10, `and not a fiber bomb before a long run: ${plan.totals.fiber}`);
+    ok(nutrientsToWatch({ pattern: 'vegan' }).find((x) => x.id === 'b12').how.includes('supplement'), 'vegans told B12 needs a supplement');
+    eq(nutrientsToWatch({ pattern: 'omnivore' }), []);
+  });
+  await test('5K and 10K plans get a build phase; long runs never drop below what you already do', () => {
+    const p = profile({ schedule: { runDays: [2, 4, 6], longRunDay: 6, strengthDays: [1, 3], mobilityDays: [] } });
+    for (const km of [5, 10]) {
+      const r = generatePlan({ profile: p, races: [{ id: 'r', name: 'R', date: '2027-05-02', distanceKm: km, priority: 'A' }], events: [], history: { longestRecentKm: 10, vdot: 45 }, from: '2027-01-04', horizonWeeks: 17 });
+      ok(r.meta.phases.filter((w) => w.phase === 'Build').length >= 3, `${km} km: build weeks ${r.meta.phases.map((w) => w.phase[0])}`);
+      ok(r.sessions.filter((s) => s.subtype === 'quality').length >= 5, `${km} km: hard sessions`);
+      ok(r.meta.peakLong >= 10, `${km} km: long run keeps 10 km, got ${r.meta.peakLong}`);
+    }
+    const back = generatePlan({ profile: p, races: [{ id: 'r', name: 'R', date: '2027-05-02', distanceKm: 21.1, priority: 'A' }], events: [], history: { longestRecentKm: 4, vdot: 40 }, from: '2027-01-04', horizonWeeks: 17 });
+    ok(back.meta.phases.filter((w) => w.phase === 'Build').length <= 4, 'runners coming back keep a longer easy base');
+  });
+  await test('icy-day options stay indoors, and easy days skip all-out formats', () => {
+    const ids = substitutes({ equipment: ['gym'], outdoors: false, easy: true }).filter((x) => x.ok).map((x) => x.kind.id);
+    ok(!ids.some((i) => ['walk', 'bike', 'ski', 'hike', 'skate'].includes(i)), `indoor only: ${ids}`);
+    ok(!ids.includes('hiit') && !ids.includes('jump-rope'), 'no HIIT for an easy run');
+  });
+  await test('plans rotate quality sessions by phase and distance', () => {
+    const p = profile({ schedule: { runDays: [2, 4, 6], longRunDay: 6, strengthDays: [1, 4], mobilityDays: [] } });
+    const r = generatePlan({ profile: p, races: [{ id: 'r', name: 'Half', date: '2027-05-02', distanceKm: 21.1, priority: 'A' }], events: [], history: { longestRecentKm: 12, vdot: 45 }, from: '2027-01-04', horizonWeeks: 20 });
+    const kinds = new Set(r.sessions.filter((s) => s.subtype === 'quality').map((s) => s.runKind));
+    ok(['tempo', 'hills', 'intervals', 'race-pace'].every((k) => kinds.has(k)), `kinds: ${[...kinds]}`);
+    ok(r.sessions.some((s) => /fast finish/.test(s.title)), 'a fast-finish long run in the peak');
+    ok(r.sessions.filter((s) => s.subtype === 'quality').every((s) => s.steps?.length === 3 && (s.targets.pace || s.runKind === 'hills')), 'quality runs have steps and paces (hills go by effort)');
+    ok(r.sessions.some((s) => s.type === 'strength' && /Lighter week/.test((s.notes || []).join(' '))), 'strength deloads in cutback weeks');
+    ok(r.sessions.every((s) => s.kind === 'plan'), 'every session stays a plan record');
   });
 }
 

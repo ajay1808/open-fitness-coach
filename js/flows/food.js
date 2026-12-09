@@ -1,6 +1,7 @@
 // Food logging flows: quick text/photo/voice log (Claude when a key is set, a local parser
 // otherwise), library search, barcode scan via Open Food Facts, label entry, and meal editing.
 import * as store from '../store.js';
+import * as i18n from '../i18n.js';
 import * as app from '../app.js';
 import * as ai from '../ai.js';
 import { today, hhmm } from '../lib/dates.js';
@@ -307,32 +308,63 @@ async function startScanner(video, onCode) {
 }
 
 // ---------- quick-log bar (shared by Today and Food) ----------
+// A text box that grows with what you type or dictate (long meals stay readable), Enter to log,
+// Shift+Enter for a new line.
+const canDictate = () => typeof window !== 'undefined' && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
 export const quickBar = (placeholder = 'What did you eat?') => html`
   <form class="quick" data-quick>
-    <input name="q" placeholder="${placeholder}" autocomplete="off" enterkeyhint="send" aria-label="Log food">
-    ${'webkitSpeechRecognition' in window || 'SpeechRecognition' in window ? html`<button class="icon-btn" type="button" data-act="mic" aria-label="Dictate">${icon('mic', 20)}</button>` : ''}
+    <textarea name="q" rows="1" data-grow placeholder="${placeholder}" autocomplete="off" enterkeyhint="send" aria-label="Log food"></textarea>
+    ${canDictate() ? html`<button class="icon-btn" type="button" data-act="mic" aria-label="Dictate" aria-pressed="false">${icon('mic', 20)}</button>` : ''}
     <label class="icon-btn" aria-label="Photo of meal" style="cursor:pointer">${icon('camera', 20)}<input type="file" accept="image/*" capture="environment" data-photo hidden></label>
     <button class="icon-btn" type="button" data-act="scan" aria-label="Scan barcode">${icon('barcode', 20)}</button>
     <button class="btn primary sm" type="submit" aria-label="Log">${icon('send', 18)}</button>
-  </form>`;
+  </form>
+  <div class="mic-live" data-mic-live hidden><i></i><span>Listening… tap the mic to stop</span></div>`;
+
+// Grow a textarea to fit its text, up to max px, then scroll.
+export function fitText(ta, max = 200) {
+  if (!ta) return;
+  // Past one line, the text takes the full width and the buttons move under it.
+  const box = ta.closest('.quick');
+  if (box && !ta.value) box.classList.remove('grown');
+  ta.style.height = 'auto';
+  if (box && !box.classList.contains('grown') && ta.scrollHeight > 52) { box.classList.add('grown'); ta.style.height = 'auto'; }
+  ta.style.height = `${Math.min(max, ta.scrollHeight + 2)}px`;
+  ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
+}
+
+// Voice dictation into a text box: tap to start, tap again (or pause) to stop. What you said is
+// added after what's already typed, and the box grows with it. onState(listening) for the UI.
+export function attachDictation(btn, ta, { onState = () => {}, max = 200 } = {}) {
+  if (!btn || !ta) return;
+  let rec = null;
+  const set = (on) => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop dictation' : 'Dictate'); onState(on); };
+  btn.onclick = async () => {
+    if (rec) { rec.stop(); return; }
+    if (!(await askConsent('voice'))) return;
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    rec = new R(); rec.lang = i18n.current() === 'es' ? 'es-ES' : navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true;
+    const before = ta.value.trim();
+    rec.onresult = (ev) => { const said = [...ev.results].map((x) => x[0].transcript).join(' ').replace(/\s+/g, ' ').trim(); ta.value = [before, said].filter(Boolean).join(' '); fitText(ta, max); ta.scrollTop = ta.scrollHeight; };
+    rec.onend = () => { rec = null; set(false); ta.focus(); };
+    rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Dictation unavailable'); };
+    set(true);
+    rec.start();
+  };
+}
 
 export function bindQuickBar(root, getDate = () => today()) {
   const form = root.querySelector('[data-quick]');
   if (!form) return;
-  form.onsubmit = (e) => { e.preventDefault(); const t = form.q.value.trim(); if (!t) { searchSheet({ date: getDate() }); return; } quickLog({ text: t, date: getDate(), btn: form.querySelector('[type=submit]') }).then((ok) => { if (ok !== undefined) form.q.value = ''; }); };
-  form.querySelector('[data-photo]').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; quickLog({ text: form.q.value.trim(), files, date: getDate(), btn: form.querySelector('[type=submit]') }).then((ok) => { if (ok !== undefined) form.q.value = ''; }); };
+  const ta = form.q;
+  const live = root.querySelector('[data-mic-live]');
+  const reset = () => { ta.value = ''; fitText(ta); };
+  ta.addEventListener('input', () => fitText(ta));
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+  form.onsubmit = (e) => { e.preventDefault(); const t = ta.value.trim(); if (!t) { searchSheet({ date: getDate() }); return; } quickLog({ text: t, date: getDate(), btn: form.querySelector('[type=submit]') }).then((ok) => { if (ok !== undefined) reset(); }); };
+  form.querySelector('[data-photo]').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; quickLog({ text: ta.value.trim(), files, date: getDate(), btn: form.querySelector('[type=submit]') }).then((ok) => { if (ok !== undefined) reset(); }); };
   form.querySelector('[data-act=scan]').onclick = () => barcodeSheet({ date: getDate() });
-  const mic = form.querySelector('[data-act=mic]');
-  if (mic) mic.onclick = async () => {
-    if (!(await askConsent('voice'))) return;
-    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const r = new R(); r.lang = navigator.language || 'en-US'; r.interimResults = true;
-    mic.classList.add('on'); mic.style.color = 'var(--ember)';
-    r.onresult = (ev) => { form.q.value = [...ev.results].map((x) => x[0].transcript).join(' '); };
-    r.onend = () => { mic.style.color = ''; };
-    r.onerror = () => { mic.style.color = ''; toast('Dictation unavailable'); };
-    r.start();
-  };
+  attachDictation(form.querySelector('[data-act=mic]'), ta, { onState: (on) => { form.classList.toggle('listening', on); if (live) live.hidden = !on; } });
 }
 
 // Meal list for a day.

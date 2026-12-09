@@ -10,7 +10,7 @@ import { fmtDate } from '../lib/dates.js';
 // The result of the last key check, kept here so it survives the screen redrawing.
 let lastCheck = '';
 
-const PURPOSE = { food: 'Food logging', label: 'Label reading', coach: 'Coach chat', races: 'Race finder', review: 'Weekly review', setup: 'Key check', 'team:planner': 'Training planner', 'team:nutrition': 'Nutritionist', 'team:logger': 'Logger', 'team:recovery': 'Recovery & health', 'team:scout': 'Race scout' };
+const PURPOSE = { food: 'Food logging', label: 'Label reading', coach: 'Coach chat (lead)', races: 'Race finder', review: 'Weekly review', setup: 'Key check', 'team:planner': 'Training planner', 'team:nutrition': 'Nutritionist', 'team:logger': 'Logger', 'team:recovery': 'Recovery & health', 'team:scout': 'Race scout' };
 
 // ---------- "No key yet?": pick a company, then a few steps with buttons to the right pages ----------
 let picked = null;
@@ -51,15 +51,15 @@ function guideSteps(id) {
 }
 
 // What a month costs with these models: light, typical and heavy use, plus a cheaper option.
-const defaultsFor = (pid) => { const pr = ai.PROVIDERS[pid].prefer; return { main: pr.main[0], quick: pr.quick[0] }; };
+const defaultsFor = (pid) => { const pr = ai.PROVIDERS[pid].prefer; return { main: pr.main[0], quick: pr.quick[0], deep: pr.deep[0] }; };
 const perMonth = (v) => (v < 0.995 ? usd(v) : `$${v < 9.95 ? v.toFixed(2).replace(/\.00$/, '') : Math.round(v)}`);
 function costCard(pid, m, { before = false } = {}) {
   const est = Object.fromEntries(Object.keys(ai.USAGE).map((k) => [k, ai.estimateMonthly(m, k)]));
   const missing = [...new Set(Object.values(est).flatMap((e) => e.missing))];
   const prefer = ai.PROVIDERS[pid].prefer;
-  const cheaper = [...prefer.main.slice(1), ...prefer.quick].map((x) => ({ x, v: ai.estimateMonthly({ main: x, quick: m.quick }).usd })).filter((c) => c.x !== m.main && c.v > 0 && c.v < est.typical.usd * 0.7).sort((a, b) => b.v - a.v)[0];
-  const free = ai.priceOf(m.main)?.free && ai.priceOf(m.quick)?.free;
-  const promo = [m.main, m.quick].map((x) => ai.priceOf(x)).find((x) => x?.promoUntil);
+  const cheaper = [...prefer.main.slice(1), ...prefer.quick].map((x) => ({ x, v: ai.estimateMonthly({ ...m, main: x }).usd })).filter((c) => c.x !== m.main && c.v > 0 && c.v < est.typical.usd * 0.7).sort((a, b) => b.v - a.v)[0];
+  const free = [m.main, m.quick, m.deep].every((x) => !x || ai.priceOf(x)?.free);
+  const promo = [m.main, m.quick, m.deep].map((x) => ai.priceOf(x)).find((x) => x?.promoUntil);
   const mine = before ? null : ai.projectMonth();
   return html`<div class="card flat cost-card">
     <div class="row"><b class="grow">What it costs</b><span class="small muted">per month</span></div>
@@ -67,7 +67,7 @@ function costCard(pid, m, { before = false } = {}) {
     <div class="grid3" style="margin-top:8px">${Object.entries(ai.USAGE).map(([k, u]) => html`<div class="stat ${k === 'typical' ? 'on' : ''}"><span class="v num">${perMonth(est[k].usd)}</span><span class="l">${u.label}</span></div>`)}</div>
     <p class="small muted" style="margin:6px 0 0">Light: ${ai.USAGE.light.desc}. Typical: ${ai.USAGE.typical.desc}. Heavy: ${ai.USAGE.heavy.desc}.</p>`}
     ${mine != null ? html`<p class="small" style="margin:6px 0 0"><b>At your pace so far: about ${perMonth(mine)} a month.</b></p>` : ''}
-    <p class="small" style="margin:6px 0 0">With ${ai.modelLabel(m.main)} for the coach${m.quick !== m.main ? ` and ${ai.modelLabel(m.quick)} for food logging` : ''}.${cheaper ? ` Cheaper: ${ai.modelLabel(cheaper.x)} for the coach, about ${perMonth(cheaper.v)} typical.` : ''}${free ? ' Google’s free tier costs nothing within its daily limits, but Google may use those chats to improve its products.' : ''}</p>
+    <p class="small" style="margin:6px 0 0">Each job uses the cheapest model that does it well: ${ai.modelLabel(m.quick)} for logging and routing, ${ai.modelLabel(m.main)} for coaching${m.deep && m.deep !== m.main ? `, ${ai.modelLabel(m.deep)} only for weekly reviews, injuries and big replans` : ''}.${cheaper ? ` Cheaper: ${ai.modelLabel(cheaper.x)} for coaching, about ${perMonth(cheaper.v)} typical.` : ''}${free ? ' Google’s free tier costs nothing within its daily limits, but Google may use those chats to improve its products.' : ''}</p>
     <p class="small muted" style="margin:6px 0 0">Estimates from ${ai.PROVIDERS[pid].company}’s prices on ${fmtDate(ai.PRICES_CHECKED, 'md')}, ${ai.PRICES_CHECKED.slice(0, 4)}${promo ? ` (an introductory price ends ${fmtDate(promo.promoUntil, 'md')})` : ''}. You pay ${ai.PROVIDERS[pid].company} directly: set a monthly budget here and a spend limit on their site.</p>
   </div>`;
 }
@@ -105,9 +105,11 @@ function modelPickers() {
     const pr = (store.local('aiPrices') || {})[id] || {};
     return html`<div class="grid2 small"><label class="field">Input $ per 1M tokens<input type="number" min="0" step="0.01" data-ai-price="${id}" data-k="in" value="${pr.in ?? ''}" placeholder="from pricing page"></label><label class="field">Output $ per 1M tokens<input type="number" min="0" step="0.01" data-ai-price="${id}" data-k="out" value="${pr.out ?? ''}"></label></div>`;
   };
+  const seen = new Set();
   return html`<details class="gmore"><summary>Models and prices</summary><div class="stack" style="margin-top:8px">
-    <label class="field">Coach team, plans, races and reviews<select data-ai-model="main">${opts(m.main, 'main')}</select></label>${price('main')}
-    <label class="field">Food and label logging (a cheaper model is fine)<select data-ai-model="quick">${opts(m.quick, 'quick')}</select></label>${m.quick !== m.main ? price('quick') : ''}
+    <p class="small muted" style="margin:0">Messages with one clear job (log a meal, move a run) go straight to one specialist; the rest go through a quick lead coach. Each tier below has its own model.</p>
+    ${['quick', 'main', 'deep'].map((t) => { const pr = seen.has(m[t]) ? '' : price(t); seen.add(m[t]); return html`<label class="field">${ai.TIERS[t].label} <span class="small muted">· ${ai.TIERS[t].desc}</span><select data-ai-model="${t}">${opts(m[t], t)}</select></label>${pr}`; })}
+    ${m.routedFrom ? html`<p class="small" style="margin:0">Changed to save money: ${ai.modelLabel(m.routedFrom)} now does only the deep-thinking jobs. Pick it for Coaching too if you prefer.</p>` : ''}
     <p class="small muted" style="margin:0">Monthly figures are for typical use. Prices change: if ${ai.PROVIDERS[pid].company}’s <a href="${ai.PROVIDERS[pid].pricingUrl}" target="_blank" rel="noopener">pricing page</a> shows something different, or a model has no figure, enter its price and the app uses yours.</p>
   </div></details>`;
 }
@@ -190,7 +192,7 @@ export async function aiClick(e, rerender) {
           rerender?.();
           return;
         }
-        lastCheck = html`<div class="msg good">${icon('check', 18, 'ic')}<div><b>Connected to ${r.info.name}.</b> ${r.count} models available; using ${ai.modelLabel(r.models.main)}${r.models.quick !== r.models.main ? ` (and ${ai.modelLabel(r.models.quick)} for food logging)` : ''}.${hello ? html`<div class="small" style="margin-top:4px">Coach: “${hello}”</div>` : ''}${whereThings(r.provider)}</div></div>`;
+        lastCheck = html`<div class="msg good">${icon('check', 18, 'ic')}<div><b>Connected to ${r.info.name}.</b> ${r.count} models available; using ${ai.modelLabel(r.models.quick)} for quick jobs, ${ai.modelLabel(r.models.main)} for coaching and ${ai.modelLabel(r.models.deep || r.models.main)} for deep thinking.${hello ? html`<div class="small" style="margin-top:4px">Coach: “${hello}”</div>` : ''}${whereThings(r.provider)}</div></div>`;
         picked = null;
         rerender?.();
         toast(`${r.info.name} connected`);

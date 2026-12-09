@@ -8,6 +8,7 @@ import { DIET_MODES } from '../engine/events.js';
 import { medicationNotes } from '../data/medications.js';
 import { html, icon, meter, msgList, round, sheet, toast, busy } from '../ui.js';
 import { pantryMatches, mealMacros } from '../engine/mealplan.js';
+import { nutrientsToWatch } from '../engine/targets.js';
 import { MEAL_BY_ID } from '../data/meals.js';
 import * as ai from '../ai.js';
 import { quickBar, bindQuickBar, mealList, handleMealClick, searchSheet, foodSheet, barcodeSheet, logTemplate, mealIdea, deleteFood, SLOTS } from '../flows/food.js';
@@ -19,6 +20,7 @@ export function render(params) {
   const p = app.profile() || {};
   const meals = app.mealsFor(d);
   const t = app.targetsFor(d);
+  const watch = nutrientsToWatch(app.profile()?.diet);
   const tot = dayTotals(meals);
   const m = app.metricFor(d) || {};
   const sc = scoreDay(tot, t, { partial: d === today(), waterL: m.waterL ?? 0 });
@@ -42,9 +44,11 @@ export function render(params) {
     ${t.probiotic > 0 ? meter({ label: 'Probiotic servings', value: tot.probiotic, lo: t.probiotic, unit: '', max: Math.max(4, tot.probiotic) }) : ''}
     ${meter({ label: 'Water', value: m.waterL || 0, lo: t.waterL, unit: ' L', max: t.waterL * 1.3 })}
     <div class="row wrap"><button class="btn sm" data-water="0.25" type="button">${icon('drop', 16)} +250 ml</button><button class="btn sm" data-water="0.5" type="button">+500 ml</button><button class="btn ghost sm" data-water="-0.25" type="button">−250 ml</button>
-      <span class="spacer grow"></span><span class="small muted">Carbs ${round(tot.carbs)} g · Fat ${round(tot.fat)} g</span></div>
+      </div>
+    <div class="macro-mini small"><span>Carbs <b>${round(tot.carbs)}</b>${t.carbs ? html` / ${t.carbs[0]}–${t.carbs[1]} g` : ' g'}</span><span>Fat <b>${round(tot.fat)}</b>${t.fat ? html` / ${t.fat[0]}–${t.fat[1]} g` : ' g'}</span>${t.proteinPerMeal ? html`<span>Protein a meal <b>~${t.proteinPerMeal} g</b></span>` : ''}</div>
     ${t.carbsNote ? html`<div class="msg info">${icon('zap', 18)}<div>${t.carbsNote}</div></div>` : ''}
   </div>
+  ${watch.length ? html`<details class="gmore card" style="margin-top:10px"><summary>Nutrients to watch on your diet</summary><ul class="small watch">${watch.map((x) => html`<li><b>${x.name}:</b> ${x.how}</li>`)}</ul><p class="small muted" style="margin:6px 0 0">Food first. Ask your doctor or a dietitian before supplements; a yearly blood test (B12, ferritin, vitamin D) shows what you actually need.</p></details>` : ''}
   ${msgs.length && meals.length ? html`<div style="margin-top:10px">${msgList(msgs)}</div>` : ''}
 
   <div class="section"><h2>Log</h2></div>
@@ -57,7 +61,7 @@ export function render(params) {
 
   ${meds.length ? html`<div class="card" style="margin-top:12px"><b>${icon('clock', 16)} Medication & food timing</b>${meds.map((x) => html`<p class="small" style="margin:8px 0 0"><b>${x.med.name}:</b> ${x.food.join(' · ')}</p>`)}<p class="small muted" style="margin-top:6px">General reminders, not medical advice. Confirm timing with your pharmacist.</p></div>` : ''}
 
-  <div class="section"><h2>Suggested plan</h2><span class="spacer"></span>
+  <div class="section wrap"><h2>Meal plan</h2><span class="spacer"></span>
     ${event ? '' : html`<button class="btn ghost sm" data-act="shuffle" type="button">${icon('refresh', 16)} Shuffle</button>`}<a class="btn ghost sm" href="#/shop">${icon('cart', 16)} Shopping</a></div>
   ${event ? html`<div class="card"><b>${event.title}: ${event.dietMode} mode</b><ul class="small" style="padding-left:18px">${(DIET_MODES[event.dietMode] || ['Eat normally, protein at every meal']).map((x) => html`<li>${x}</li>`)}</ul></div>`
     : mp.meals?.length ? html`<div class="card"><p class="small muted" style="margin:0 0 2px">Tap a meal for its ingredients and amounts.</p><div class="list">${mp.meals.map((x) => mealIdea(x))}</div>

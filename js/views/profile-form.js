@@ -18,7 +18,7 @@ import { targetsExplainer } from '../engine/targets.js';
 import { html, icon, U, seg, bindSegs, toast, busy, $, $$, round, sheet, formData } from '../ui.js';
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0];
-const EQUIPMENT = [['db', 'Dumbbells'], ['bench', 'Bench'], ['mat', 'Mat'], ['band', 'Resistance bands'], ['wall', 'Wall space'], ['anchor', 'Spot to anchor feet (Nordics)'], ['pullup', 'Pull-up bar'], ['kb', 'Kettlebell'], ['barbell', 'Barbell & rack'], ['cable', 'Cable machine'], ['treadmill', 'Treadmill'], ['gym', 'Gym cardio machines'], ['ball', 'Football / ball']];
+const EQUIPMENT = [['db', 'Dumbbells'], ['bench', 'Bench'], ['mat', 'Mat'], ['band', 'Resistance bands'], ['wall', 'Wall space'], ['anchor', 'Spot to anchor feet (Nordics)'], ['pullup', 'Pull-up bar'], ['kb', 'Kettlebell'], ['barbell', 'Barbell & rack'], ['cable', 'Cable machine'], ['treadmill', 'Treadmill'], ['gym', 'Gym cardio machines'], ['bike', 'Bike or indoor trainer'], ['pool', 'Pool access'], ['ball', 'Football / ball']];
 const ALLERGENS = ['dairy', 'egg', 'gluten', 'soy', 'nuts', 'peanut', 'sesame', 'fish', 'shellfish'];
 const CUISINES = [['asian', 'East Asian'], ['indian', 'Indian'], ['mediterranean', 'Mediterranean'], ['mexican', 'Mexican']];
 

@@ -72,10 +72,22 @@ function score(tot, targets, extras) {
   if (tot.protein < pLo) s += ((pLo - tot.protein) / pLo) * 40; else if (tot.protein > pHi + 20) s += ((tot.protein - pHi - 20) / pHi) * 6; // extra protein is harmless, just unneeded
   if (tot.kcal < kLo) s += ((kLo - tot.kcal) / kLo) * 50; else if (tot.kcal > kHi) s += ((tot.kcal - kHi) / kHi) * 45;
   if (tot.fiber < fLo) s += ((fLo - tot.fiber) / fLo) * 20;
-  else if (tot.fiber > fHi + 15) s += ((tot.fiber - fHi - 15) / fHi) * 12; // a lot more fiber than usual upsets most stomachs
+  else { // a lot more fiber than usual upsets most stomachs, worst on a long run or race
+    const big = ['long', 'race'].includes(targets.dayType), tol = big ? 5 : 15;
+    if (tot.fiber > fHi + tol) s += ((tot.fiber - fHi - tol) / fHi) * (big ? 25 : 12);
+  }
   if (tot.probiotic < targets.probiotic) s += (targets.probiotic - tot.probiotic) * 4;
+  // Carbs and fat matter less than calories and protein (except carbs on long-run and race days): a
+  // nudge toward the day's split, and fat
+  // kept above its floor (under 20% of calories is too low for hormones and vitamin uptake).
+  if (targets.carbs) { const [cLo, cHi] = targets.carbs; if (tot.carbs < cLo) s += ((cLo - tot.carbs) / cLo) * (['long', 'race'].includes(targets.dayType) ? 35 : 5); else if (tot.carbs > cHi * 1.15) s += ((tot.carbs - cHi * 1.15) / cHi) * 8; }
+  if (targets.fat) { const [aLo, aHi] = targets.fat; if (tot.fat < aLo) s += ((aLo - tot.fat) / aLo) * 18; else if (tot.fat > aHi * 1.1) s += ((tot.fat - aHi * 1.1) / aHi) * 10; }
   return s + extras;
 }
+
+// Protein spread over the day builds more muscle than the same amount in one or two meals
+// (Schoenfeld & Aragon 2018: ~0.4 g/kg a meal). A main meal well under that costs points.
+const spreadPenalty = (protein, perMeal) => (perMeal && protein < perMeal * 0.75 ? ((perMeal * 0.75 - protein) / perMeal) * 8 : 0);
 
 // remaining: targets minus what's already eaten (for "what should I eat next?")
 // outCost: penalty per out-of-stock ingredient (high for today/tomorrow, low further out when you can still shop).
@@ -84,7 +96,8 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
   const bySlot = (slot) => meals.filter((m) => m.slots.includes(slot));
   const recentSet = new Set(recent);
   const pantryBonus = (m) => m.items.reduce((a, [id]) => a + (pantry[id] === 'have' ? -0.6 : pantry[id] === 'out' ? outCost : 0), 0);
-  const extra = (m) => (recentSet.has(m.id) ? 6 : 0) + (m.pref ? 0 : 3) + pantryBonus(m);
+  const fuelDay = ['long', 'race'].includes(targets.dayType);
+  const extra = (m) => (recentSet.has(m.id) ? 6 : 0) + (m.pref ? 0 : 3) + pantryBonus(m) + (m.fuel ? (fuelDay ? -1.5 : 1) : 0);
   const base = eaten || { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, probiotic: 0 };
   const main = slots.filter((s) => s !== 'snack');
   const nSnacks = slots.filter((s) => s === 'snack').length;
@@ -113,7 +126,7 @@ export function planDay({ targets, diet, pantry = {}, recent = [], slots = ['bre
         if (ss.some((s) => used.has(s.id))) continue;
         let tot = acc, ex = 0;
         for (const s of ss) { tot = add(tot, mm(s)); ex += extra(s); }
-        const sc = score(tot, targets, ex + chosen.reduce((a, m) => a + extra(m), 0) + sameCuisine(chosen));
+        const sc = score(tot, targets, ex + chosen.reduce((a, m) => a + extra(m) + spreadPenalty(mm(m).protein, targets.proteinPerMeal), 0) + sameCuisine(chosen));
         if (!best || sc < best.score) best = { score: sc, chosen: [...chosen], snacks: ss, totals: tot };
       }
       return;

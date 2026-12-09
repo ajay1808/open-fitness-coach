@@ -5,9 +5,10 @@
 // Every session is filtered through the user's guardrails (blocked load types) and equipment.
 import { addDays, diffDays, dow, mondayOf, range } from '../lib/dates.js';
 import { clamp, round } from '../lib/html.js';
-import { EX_BY_ID, SESSION_TEMPLATES } from '../data/exercises.js';
+import { SESSION_TEMPLATES } from '../data/exercises.js';
+import { buildStrength, runWorkout, qualityKind, strengthSession } from './sessions.js';
 import { activeRestrictions, TAG_LABELS } from '../data/guardrails.js';
-import { trainingPaces } from './paces.js';
+import { trainingPaces, predictTime } from './paces.js';
 import { applyEvents } from './events.js';
 import { medicationGuardrails } from '../data/medications.js';
 import { shapeWeek } from './week.js';
@@ -27,35 +28,8 @@ export const defaultSchedule = () => ({
   runDays: [2, 4, 6], longRunDay: 6, strengthDays: [1, 4], sportDays: [0], mobilityDays: [3, 5],
 });
 
-// ---------- exercise selection ----------
-export function pickExercise(options, { avoid, equipment, emphasis }) {
-  const has = (e) => e.equip.every((q) => q === 'none' || q === 'wall' || q === 'mat' || equipment.includes(q) || (q === 'anchor'));
-  const allowed = options.map((id) => EX_BY_ID[id]).filter((e) => e && !e.tags.some((t) => avoid.has(t)) && has(e));
-  if (!allowed.length) return null;
-  const emph = allowed.find((e) => emphasis.has(e.id));
-  return emph || allowed[0];
-}
-
-export function buildStrength(templateId, ctx, phase) {
-  const tpl = SESSION_TEMPLATES[templateId];
-  const { avoid, caution } = ctx.restrictions;
-  const exercises = [];
-  const used = new Set();
-  const maxEx = ctx.sessionMin ? (ctx.sessionMin <= 30 ? 5 : ctx.sessionMin <= 45 ? 7 : 9) : 9;
-  for (const slot of tpl.slots) {
-    if (exercises.length >= maxEx) break;
-    const ex = pickExercise(slot.filter((id) => !used.has(id)), { avoid, equipment: ctx.equipment, emphasis: ctx.restrictions.emphasis });
-    if (!ex) continue;
-    used.add(ex.id);
-    const d = { ...ex.dose };
-    if (phase === 'Taper' || phase === 'Race') { d.sets = Math.max(1, (d.sets || 2) - 1); }
-    if (phase === 'Peak' && d.reps && /^\d+-\d+$/.test(d.reps)) d.reps = d.reps.split('-').map((n) => Math.max(5, Number(n) - 2)).join('-');
-    const flags = ex.tags.filter((t) => caution.has(t)).map((t) => `Careful: ${TAG_LABELS[t] || t}`);
-    exercises.push({ exId: ex.id, name: ex.name, sets: d.sets, reps: d.reps, sec: d.sec, min: d.min, notes: flags });
-  }
-  const warmup = (tpl.warmup || []).map((id) => EX_BY_ID[id]).filter((e) => e && !e.tags.some((t) => avoid.has(t))).map((e) => e.name);
-  return { title: tpl.title, exercises, warmup };
-}
+// Exercise selection and session builders live in sessions.js (shared with the adapter and the AI coach).
+export { pickExercise, buildStrength } from './sessions.js';
 
 // ---------- long-run progression ----------
 export function longRunSeries(startKm, peakKm, buildWeeks) {
@@ -109,6 +83,9 @@ export function generatePlan(ctx) {
 
   const race = aRaces[0] || null;
   const raceKm = race ? race.distanceKm : null;
+  // Goal race pace: the race's goal time if set, else what current fitness predicts.
+  const raceSec = race?.goalTimeSec || (ctx.history?.vdot && raceKm ? predictTime(ctx.history.vdot, raceKm * 1000) : null);
+  const racePace = raceSec && raceKm ? [Math.round(raceSec / raceKm) - 3, Math.round(raceSec / raceKm) + 3] : null;
   const raceWeekIdx = race ? weeks.indexOf(mondayOf(race.date)) : -1;
   const taper = raceKm ? TAPER(raceKm) : 0;
   const startKm = Math.max(3, ctx.history?.longestRecentKm || p.fitness?.longestRunKm || 3);
@@ -118,7 +95,9 @@ export function generatePlan(ctx) {
   if (race && raceWeekIdx >= 0) {
     const buildWeeks = Math.max(1, raceWeekIdx + 1 - taper);
     const needed = buildWeeksNeeded(raceKm, startKm);
-    const peak = PEAK_LONG(raceKm);
+    // Runners who already go longer than the race needs keep their long run (up to 1.5× the usual
+    // peak) instead of dropping back to it.
+    const peak = Math.max(PEAK_LONG(raceKm), Math.min(round(startKm, 1), PEAK_LONG(raceKm) * 1.5));
     const baseWeeks = Math.max(0, buildWeeks - needed);
     const baseLevel = Math.max(Math.min(startKm, peak * 0.8), Math.min(peak * 0.55, startKm + 2)); // never below where they already are
     const base = Array.from({ length: baseWeeks }, (_, i) => round(Math.min(baseLevel, startKm + i * 0.8), 1));
@@ -147,7 +126,10 @@ export function generatePlan(ctx) {
     const buildLen = BUILD_WEEKS(raceKm);
     if (toRace > buildLen) return 'Base';
     if (toRace <= taper + 2) return 'Peak';
-    return toRace > buildLen * 0.6 ? 'Base' : 'Build';
+    // Phase II quality (Daniels) starts after base. Runners coming back keep easy base work longer
+    // (quality only in the last 60% of the build); a marathon build keeps its first weeks aerobic.
+    const share = returning ? 0.6 : raceKm >= 40 ? 0.8 : 1;
+    return toRace > buildLen * share ? 'Base' : 'Build';
   };
 
   const longOf = (wi) => (wi > raceWeekIdx && raceWeekIdx >= 0 ? round(Math.min(8, series[raceWeekIdx - 1] * 0.4 || 6), 1) : series[Math.min(wi, series.length - 1)]);
@@ -156,9 +138,12 @@ export function generatePlan(ctx) {
   const allGuards = [...(p.guardrails || []), ...medicationGuardrails(p.medications || [])];
   const sportStart = p.startDate && p.startDate < from ? p.startDate : from;
 
+  let qn = 0; // quality sessions so far: the rotation advances only when one happens
   weeks.forEach((mon, wi) => {
     const phase = phaseOf(wi);
     const longKm = longOf(wi);
+    // A cutback week: the long run steps down before growing again (not the taper).
+    const cutback = wi > 0 && ['Base', 'Build', 'Peak'].includes(phase) && longKm < longOf(wi - 1) - 0.3;
     // Easy runs start from the runner's current level (about 22 min for a beginner, ~50 for someone already running 24 km long runs).
     const easyMin = phase === 'Recovery' ? 20 : clamp(Math.round(Math.max(22, 10 + startKm * 1.8) + wi * 2.2), 20, raceKm >= 40 ? 60 : 45) * (phase === 'Taper' ? 0.75 : phase === 'Race' ? 0.55 : 1);
     const days = range(mon, addDays(mon, 6));
@@ -189,24 +174,26 @@ export function generatePlan(ctx) {
       const nearOtherRace = otherRaces.some((r) => Math.abs(diffDays(r.date, date)) === 1);
       if (canRun && d === schedule.longRunDay && (phase === 'Race' || nearOtherRace)) {
         if (!race || date < race.date || nearOtherRace) {
-          push({ ...base, id: `plan-${date}-run`, type: 'run', subtype: 'easy', title: 'Shakeout 20 min', subtitle: 'Very easy + 4 × 15 s strides', targets: { durationMin: 20, pace: paces?.easy, rpe: '2–3/10' }, notes: ['Race is close: keep it short and relaxed'] });
+          push({ ...base, id: `plan-${date}-run`, ...runWorkout('shakeout', { min: 20, paces }) });
         }
       } else if (canRun && d === schedule.longRunDay) {
         const rw = runWalk(longKm, wi, returning);
-        push({ ...base, id: `plan-${date}-run`, type: 'run', subtype: 'long', title: `Long run ${longKm} km`, subtitle: rw || 'Easy, conversational', targets: { distKm: longKm, pace: paces?.long, rpe: '3–4/10' },
-          notes: [rw ? 'Walk breaks are planned: take them from the start' : null, longKm >= 14 ? 'Bring water and 30–60 g carbs per hour' : null, 'Finish feeling like you could do 2 km more'].filter(Boolean) });
+        // Peak weeks of a half or full: every other long run finishes at goal pace (not for run-walkers).
+        const fastFinishKm = phase === 'Peak' && !returning && raceKm >= 20 && !cutback && wi % 2 === 0 ? (raceKm >= 40 ? 5 : 3) : 0;
+        push({ ...base, id: `plan-${date}-run`, ...runWorkout('long', { km: longKm, rw, paces, racePace, fastFinishKm }) });
       } else if (canRun && schedule.runDays.includes(d)) {
         const runIdx = schedule.runDays.filter((x) => x !== schedule.longRunDay).indexOf(d);
         const quality = runIdx === 1 && ['Build', 'Peak'].includes(phase) && !restrictions.avoid.has('sprint');
         const strides = ((runIdx === 0 && wi >= 2) || (runIdx === 1 && phase === 'Base' && wi >= 2)) && !restrictions.avoid.has('sprint') && phase !== 'Race';
         if (quality) {
-          const reps = phase === 'Peak' ? 3 : 2 + Math.min(2, Math.floor(wi / 4));
-          const mins = phase === 'Peak' ? 8 : 6;
-          push({ ...base, id: `plan-${date}-run`, type: 'run', subtype: 'quality', title: `Tempo: ${reps} × ${mins} min`, subtitle: `10 min easy · ${reps} × ${mins} min comfortably hard (RPE 6–7), 2 min jog · 10 min easy`,
-            targets: { durationMin: 20 + reps * (mins + 2), pace: paces?.threshold, rpe: '6–7/10' }, notes: ['The only hard run of the week: keep the others easy'] });
+          const kind = qualityKind({ wi: qn, phase, raceKm, returning, cutback });
+          if (!cutback) qn++;
+          // Tempo grows from 2 × 6 to 3 × 8 min over the build; returning runners stay at 2–3 × 6.
+          const reps = kind === 'tempo' ? (returning ? (phase === 'Peak' ? 3 : 2) : phase === 'Peak' ? 3 : 2 + Math.min(2, Math.floor(wi / 4))) : null;
+          push({ ...base, id: `plan-${date}-run`, ...runWorkout(kind, { reps, min: kind === 'tempo' ? (phase === 'Peak' && !returning ? 8 : 6) : null, phase, paces, racePace, raceKm, returning }) });
         } else {
-          push({ ...base, id: `plan-${date}-run`, type: 'run', subtype: 'easy', title: `Easy run ${Math.round(easyMin)} min`, subtitle: strides ? '+ 4 × 20 s strides at the end' : 'Conversational pace',
-            targets: { durationMin: Math.round(easyMin), pace: paces?.easy, rpe: '3/10' }, notes: returning && wi < 4 ? ['Run-walk is fine: run 5 / walk 1'] : [] });
+          const w = runWorkout(strides ? 'strides' : 'easy', { min: Math.round(easyMin), paces, returning: returning && wi < 4 });
+          push({ ...base, id: `plan-${date}-run`, ...w, ...(strides ? { title: `Easy run ${Math.round(easyMin)} min + strides` } : {}) });
         }
       }
       // Strength
@@ -217,9 +204,7 @@ export function generatePlan(ctx) {
         // 1 day: full body. 2: lower + upper. 3: lower, upper, full. 4+: lower and upper alternate.
         const n = schedule.strengthDays.length;
         const tplId = n === 1 ? 'strength-full' : n === 3 && idx === 2 ? 'strength-full' : idx % 2 === 0 ? 'strength-lower' : 'strength-upper';
-        const s = buildStrength(tplId, sctx, phase);
-        push({ ...base, id: `plan-${date}-str`, type: 'strength', title: s.title, subtitle: `${s.exercises.length} exercises · ~${phase === 'Taper' || phase === 'Race' ? 25 : 40} min`, warmup: s.warmup, exercises: s.exercises,
-          notes: [phase === 'Base' ? 'Leave 2–3 reps in the tank (RIR 2–3)' : 'Leave 1–2 reps in the tank (RIR 1–2)', 'When you hit the top of the rep range on every set, go up one dumbbell size'] });
+        push({ ...base, id: `plan-${date}-str`, ...strengthSession(tplId, sctx, phase, { deload: cutback }) });
       }
       // Sports: each day of a sport becomes one of its sessions (practice, match, long ride…), the
       // last of the week being the big one. While ramping up, or while a health guardrail blocks
@@ -255,8 +240,7 @@ export function generatePlan(ctx) {
       });
       // Mobility (only on days with nothing else)
       if (schedule.mobilityDays.includes(d) && !sessions.some((s) => s.date === date)) {
-        const s = buildStrength('mobility', sctx, phase);
-        push({ ...base, id: `plan-${date}-mob`, type: 'mobility', title: s.title, subtitle: 'Hip flexors, pelvic control, ankles', exercises: s.exercises, targets: { durationMin: 10 } });
+        push({ ...base, id: `plan-${date}-mob`, ...strengthSession('mobility', sctx, phase) });
       }
     });
   });

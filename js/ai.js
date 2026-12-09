@@ -6,7 +6,7 @@ import * as store from './store.js';
 import { today, hhmm, nowIso, addDays } from './lib/dates.js';
 import { round } from './lib/html.js';
 import * as i18n from './i18n.js';
-import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError } from './ai-providers.js';
+import { PROVIDERS, ADAPTERS, adapter, detectProvider, AiError, keepKnown } from './ai-providers.js';
 
 export { PROVIDERS, detectProvider, AiError };
 
@@ -35,7 +35,7 @@ const KNOWN_PRICES = {
 };
 // Web search: $10 per 1,000 on Claude and OpenAI; Gemini includes 5,000 a month.
 const searchUsd = (model = '') => (/gemini/.test(model) ? 0 : 0.01);
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
 // ---------- keys ----------
 function migrateKeys() {
@@ -74,9 +74,27 @@ export function removeKey(pid = provider()) {
 export function useProvider(pid) { if (keys()[pid]) store.setLocal('aiProvider', pid); }
 
 // ---------- models & prices ----------
+// Three tiers, so each job runs on the cheapest model that does it well:
+//   quick  logging food, labels and workouts; routing a chat message (small, fast model)
+//   main   the specialists: planning, food advice, recovery, race search (balanced model)
+//   deep   weekly reviews, big replans, injuries and race changes (most capable model)
+export const TIERS = {
+  quick: { label: 'Quick jobs', desc: 'Logging food, labels and workouts; routing your message' },
+  main: { label: 'Coaching', desc: 'Plan changes, food advice, recovery, race search' },
+  deep: { label: 'Deep thinking', desc: 'Weekly review, big replans, injuries and race decisions' },
+};
 export function models(pid = provider()) {
-  const saved = (store.local('aiModels') || {})[pid] || {};
-  const dflt = pid === 'anthropic' || !pid ? { main: DEFAULT_MODEL, quick: DEFAULT_MODEL } : {};
+  const all = store.local('aiModels') || {};
+  const saved = all[pid] || {};
+  const pr = PROVIDERS[pid || 'anthropic']?.prefer;
+  const ids = saved.list?.length ? saved.list.map((x) => x.id) : pid === 'anthropic' || !pid ? Object.keys(MODELS) : null;
+  const first = (k) => (ids ? pr[k].find((x) => ids.includes(x)) : null) || pr[k][0];
+  const dflt = pr ? { quick: first('quick'), main: first('main'), deep: first('deep') } : {};
+  if (saved.main && !saved.deep && pid) { // chosen before jobs were routed by difficulty
+    const m = { ...saved, ...keepKnown(ids || [saved.main, saved.quick, ...Object.values(dflt)], saved, dflt), routedFrom: saved.main };
+    store.setLocal('aiModels', { ...all, [pid]: m });
+    return m;
+  }
   return { ...dflt, ...saved };
 }
 export function setModels(m, pid = provider()) { const all = store.local('aiModels') || {}; store.setLocal('aiModels', { ...all, [pid]: { ...(all[pid] || {}), ...m } }); }
@@ -110,11 +128,14 @@ export const USAGE = {
   typical: { label: 'Typical', desc: 'most meals, a question a day, a weekly plan', food: 90, labels: 4, chat: 30, week: 4, races: 1 },
   heavy: { label: 'Heavy', desc: 'every meal, several chats a day', food: 180, labels: 10, chat: 90, week: 8, races: 3 },
 };
+// chat: one specialist answering (most messages go straight to one); route: the quick lead coach
+// that hands mixed messages on (about 4 in 10); week: the weekly review.
 const PER_ACTION = {
   food: { tier: 'quick', input: 3000, output: 800 },
   labels: { tier: 'quick', input: 2500, output: 500 },
-  chat: { tier: 'main', input: 14000, cacheRead: 16000, output: 2500 },
-  week: { tier: 'main', input: 40000, cacheRead: 30000, output: 10000 },
+  chat: { tier: 'main', input: 7000, cacheRead: 14000, cacheWrite: 3000, output: 1500 },
+  route: { tier: 'quick', input: 5000, cacheRead: 6000, output: 500, share: 'chat', times: 0.4 },
+  week: { tier: 'deep', input: 10000, output: 3000 },
   races: { tier: 'main', input: 20000, output: 6000, searches: 4 },
 };
 export function estimateMonthly(m = models(), level = 'typical') {
@@ -123,7 +144,7 @@ export function estimateMonthly(m = models(), level = 'typical') {
   for (const [k, a] of Object.entries(PER_ACTION)) {
     const model = m[a.tier] || m.main;
     const c = costOf(model, a);
-    if (c == null) missing.add(model); else usd += c * (u[k] || 0);
+    if (c == null) missing.add(model); else usd += c * (u[a.share || k] || 0) * (a.times || 1);
   }
   return { usd: round(usd, 2), missing: [...missing] };
 }
@@ -149,9 +170,9 @@ export function spend() {
     byPurpose, budget: store.prefs().aiBudgetUsd || null, unpriced: unpriced.length, unpricedModels: [...new Set(unpriced.map((r) => r.model))] };
 }
 
-async function recordUsage(purpose, pid, model, u) {
+async function recordUsage(purpose, pid, model, u, tier = null) {
   const c = costOf(model, u);
-  await store.put({ kind: 'ai', date: today(), time: hhmm(), purpose, provider: pid, model,
+  await store.put({ kind: 'ai', date: today(), time: hhmm(), purpose, provider: pid, model, ...(tier ? { tier } : {}),
     input: u.input || 0, output: u.output || 0, cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0, searches: u.searches || 0, costUsd: c == null ? null : round(c, 5) });
   return c || 0;
 }
@@ -162,17 +183,20 @@ function checkBudget() {
 }
 
 // ---------- one model turn ----------
-// tier: 'main' (coach, planning, races, reviews) or 'quick' (food and label logging).
+// tier: 'quick', 'main' or 'deep' (see TIERS).
 export async function turn({ tier = 'main', purpose, system = [], messages, tools, schema, webSearch, maxTokens, effort }) {
+  if (!TIERS[tier]) tier = 'main';
   const pid = provider();
   const key = apiKey();
   if (!key) throw new AiError('no_key', 'Add an AI key (Claude, OpenAI or Gemini) in Settings → AI coach to use this.');
   checkBudget();
-  const model = models(pid)[tier] || models(pid).main;
+  const ms = models(pid);
+  const model = ms[tier] || ms.main;
   const lang = i18n.current();
   if (lang !== 'en') system = [...system, `Write everything the person reads (replies, notes, explanations, summaries) in ${i18n.label(lang)} (language code ${lang}). Keep JSON keys, ids, enum values and units exactly as specified.`];
   const r = await adapter(pid).turn({ key, model, system, messages, tools, schema, webSearch, maxTokens, effort });
-  r.costUsd = await recordUsage(purpose, pid, r.model || model, r.usage);
+  r.costUsd = await recordUsage(purpose, pid, r.model || model, r.usage, tier);
+  r.tier = tier;
   r.provider = pid;
   if (r.stop === 'refusal') throw new AiError('refusal', 'The AI declined this request.');
   return r;

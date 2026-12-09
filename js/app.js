@@ -8,7 +8,9 @@ import { generatePlan, dayTypeFor } from './engine/plan.js';
 import { dailyTargets, currentWeight, formulaExpenditure } from './engine/targets.js';
 import { estimateExpenditure } from './engine/expenditure.js';
 import { findPatterns } from './engine/patterns.js';
-import { currentVdot, trainingPaces } from './engine/paces.js';
+import { currentVdot, trainingPaces, predictTime } from './engine/paces.js';
+import { buildSession } from './engine/sessions.js';
+import { WORKOUT_BY_ID, activeKcal } from './data/activities.js';
 import { planDay } from './engine/mealplan.js';
 import { itemTotals, dayTotals } from './engine/nutrition.js';
 import { TEMPLATE_BY_ID, activeRestrictions } from './data/guardrails.js';
@@ -117,15 +119,58 @@ export async function addEvent(ev) {
   return rec;
 }
 
-export async function editSession({ date, sessionType = 'any', action, toDate, title, details, newType, reason }) {
-  const s = planFor(date).find((x) => sessionType === 'any' || x.type === sessionType);
-  if (!s) throw new Error(`No ${sessionType} session on ${date}`);
+// What the session builders need for a date: paces, the goal race, guardrails, equipment, phase.
+export function sessionCtx(date, phase = null) {
+  const p = profile() || {};
+  const h = history();
+  const race = goalRace();
+  const raceSec = race?.goalTimeSec || (h.vdot && race ? predictTime(h.vdot, race.distanceKm * 1000) : null);
+  return { paces: trainingPaces(h.vdot), racePace: raceSec ? [Math.round(raceSec / race.distanceKm) - 3, Math.round(raceSec / race.distanceKm) + 3] : null, raceKm: race?.distanceKm || null,
+    restrictions: restrictions(date), equipment: p.equipment || [], sessionMin: p.sessionMin, phase: phase || planFor(date).find((s) => s.phase)?.phase || 'Base', returning: (h.longestRecentKm ?? 0) < 8 };
+}
+const LIVE = (s) => !['moved'].includes(s.status);
+const strip = ({ updatedAt, original, ...s }) => s;
+const sameSlot = (s, type) => type === 'any' || s.type === type || (type === 'run' && s.type === 'race');
+
+// One planned session: skip it, move it, replace it (spec: built exactly like the plan's own
+// sessions, see engine/sessions.js), add one, or restore the plan's original. Finds it by id, else
+// by date and type. Returns the record the change produced.
+export async function editSession({ id = '', date, sessionType = 'any', action, toDate, spec = null, title = '', details = '', newType = '', reason = '' }) {
+  if (action === 'add') {
+    const d = toDate || date;
+    const built = buildSession(spec || { kind: newType === 'strength' ? 'strength-full' : newType === 'mobility' ? 'mobility' : 'easy' }, sessionCtx(d));
+    return store.put({ kind: 'plan', id: `plan-${d}-add-${Date.now().toString(36)}`, date: d, phase: planFor(d)[0]?.phase, status: 'planned', source: 'coach', locked: true, ...built,
+      ...(title ? { title } : {}), ...(details ? { subtitle: details } : {}), notes: [...(built.notes || []), ...(reason ? [reason] : [])] });
+  }
+  const s = (id && store.get(id)) || planFor(date).find((x) => LIVE(x) && sameSlot(x, sessionType));
+  if (!s) throw new Error(`No ${sessionType === 'any' ? '' : `${sessionType} `}session on ${date}`);
+  if (action === 'restore') return restoreSession(s);
   if (action === 'skip') return store.put({ ...s, status: 'skipped', skipReason: reason || 'skipped', locked: true });
   if (action === 'move') {
+    if (!toDate || toDate === s.date) throw new Error('Pick another date to move it to');
+    // A session that was already moved just changes day; otherwise the plan's copy stays, marked moved.
+    if (s.movedFrom) return store.put({ ...s, date: toDate, notes: [...(s.notes || []).filter((n) => !/^Moved from/.test(n)), `Moved from ${store.get(s.movedFrom)?.date || s.date}${reason ? `: ${reason}` : ''}`] });
     await store.put({ ...s, status: 'moved', locked: true, movedTo: toDate });
-    return store.put({ ...s, id: `${s.id.replace(s.date, toDate)}-m`, date: toDate, status: 'planned', locked: true, source: 'user', notes: [...(s.notes || []), `Moved from ${date}${reason ? `: ${reason}` : ''}`] });
+    return store.put({ ...strip(s), id: `${s.id.replace(s.date, toDate)}-m`, date: toDate, status: 'planned', locked: true, source: 'user', movedFrom: s.id, notes: [...(s.notes || []), `Moved from ${s.date}${reason ? `: ${reason}` : ''}`] });
   }
-  return store.put({ ...s, type: newType || s.type, subtype: undefined, title: title || s.title, subtitle: details || s.subtitle, exercises: [], locked: true, source: 'coach', notes: reason ? [reason] : [] });
+  // replace: a full session, so it shows and works like the plan's own (targets, steps, exercises)
+  const sp = spec || { kind: { strength: 'strength-full', mobility: 'mobility', rest: 'rest', cross: 'cross' }[newType] || 'easy', activity: 'elliptical' };
+  const built = buildSession(sp, sessionCtx(s.date, s.phase));
+  return store.put({ kind: 'plan', id: s.id, date: s.date, phase: s.phase, week: s.week, status: 'planned', ...built, ...(title ? { title } : {}), ...(details && !spec ? { subtitle: details } : {}),
+    source: 'coach', locked: true, original: s.original || strip(s), movedFrom: s.movedFrom, notes: [...(built.notes || []), ...(reason ? [reason] : [])] });
+}
+
+// Put a session back as the plan had it: un-skip, undo a replacement or a move.
+export async function restoreSession(s) {
+  if (s.status === 'moved') { const copy = store.all('plan').find((x) => x.movedFrom === s.id); if (copy) s = copy; }
+  if (s.movedFrom) {
+    const orig = store.get(s.movedFrom);
+    await store.remove(s.id);
+    if (orig) { const { updatedAt, movedTo, ...o } = orig; return store.put({ ...o, status: 'planned', locked: !!o.original, ...(o.original ? {} : { source: 'engine' }) }); }
+    return null;
+  }
+  if (s.original) return store.put({ ...s.original, id: s.id, status: 'planned', locked: false });
+  return store.put({ ...s, status: 'planned', skipReason: undefined, locked: false });
 }
 
 export async function saveProfilePatch(patch) { const p = profile(); return store.put({ ...p, ...patch }); }
@@ -148,12 +193,53 @@ export function guessSlot(time = hhmm()) {
   return h < 11 ? 'breakfast' : h < 15 ? 'lunch' : h < 17 ? 'snack' : h < 22 ? 'dinner' : 'snack';
 }
 
+// Log a workout. It counts toward the session it was logged from (planId), else that day's planned
+// session of the same type. A session done on another day than planned moves to the day it was
+// done, and the session planned for that day takes its old slot (if that's not in the past).
+// Returns the workout; swap: what moved, for the toast.
+const COUNTS = (s, w) => s.type === w.type || (s.type === 'race' && w.type === 'run') || (s.type === 'rest' && ['walk', 'mobility'].includes(w.type)) || (s.type === 'cross' && ['cross', 'walk'].includes(w.type));
 export async function logWorkout(w) {
   const shoe = (w.type === 'run' || w.type === 'race') && !w.shoeId ? defaultShoe(shoes()) : null;
   const rec = await store.put({ kind: 'workout', date: today(), ...(shoe ? { shoeId: shoe.id } : {}), ...w });
-  const planned = planFor(rec.date).find((s) => s.type === rec.type || (s.type === 'race' && rec.type === 'run'));
-  if (planned && planned.status !== 'done') await store.put({ ...planned, status: 'done', workoutId: rec.id });
-  return rec;
+  const link = await linkWorkout(rec);
+  return Object.assign(rec, { swap: link?.swap || null, session: link?.session || null });
+}
+
+export async function linkWorkout(rec) {
+  let s = rec.planId ? store.get(rec.planId) : null;
+  if (s?.status === 'moved') s = store.all('plan').find((x) => x.movedFrom === s.id) || null;
+  if (s && s.status === 'done' && s.workoutId && s.workoutId !== rec.id) s = null;
+  if (!s) s = planFor(rec.date).find((x) => LIVE(x) && x.status !== 'done' && x.status !== 'skipped' && COUNTS(x, rec)) || null;
+  if (!s) { if (rec.planId) await store.put({ ...rec, planId: null }); return null; }
+  let swap = null, swappedWith;
+  if (s.date !== rec.date) {
+    const from = s.date;
+    const other = from >= today() ? planFor(rec.date).find((x) => LIVE(x) && x.id !== s.id && !['done', 'skipped'].includes(x.status) && !['event', 'rest', 'race'].includes(x.type)) : null;
+    s = { ...(await editSession({ id: s.id, action: 'move', toDate: rec.date, reason: 'done on this day' })), movedBy: 'log' };
+    if (other) { const o = await editSession({ id: other.id, action: 'move', toDate: from, reason: `swapped with ${s.title}` }); swap = { session: other.title, to: from }; swappedWith = o.id; }
+  }
+  s = await store.put({ ...s, status: 'done', workoutId: rec.id, ...(swappedWith ? { swappedWith } : {}) });
+  if (rec.planId !== s.id) await store.put({ ...rec, planId: s.id });
+  return { session: s, swap };
+}
+
+// Take a workout off the session it counted for: the session is planned again, back on its own
+// day if logging had moved it, and a session swapped out for it goes back too.
+export async function unlinkWorkout(w) {
+  for (const s of store.all('plan').filter((x) => (w.id && x.workoutId === w.id) || (w.planId && x.id === w.planId && x.status === 'done'))) {
+    const { swappedWith, movedBy, ...rest } = s;
+    const back = await store.put({ ...rest, status: 'planned', workoutId: null });
+    if (swappedWith) { const o = store.get(swappedWith); if (o && o.status !== 'done') await restoreSession(o); }
+    if (movedBy === 'log') await restoreSession(back);
+  }
+}
+export async function deleteWorkout(w) { await unlinkWorkout(w); await store.remove(w.id); }
+// Change a logged workout (date, what it was, numbers) and count it toward the right session.
+export async function updateWorkout(w, patch) {
+  await unlinkWorkout(w);
+  const rec = await store.put({ ...w, ...patch, planId: patch.planId !== undefined ? patch.planId : w.date === (patch.date || w.date) ? w.planId : null });
+  const link = await linkWorkout(rec);
+  return Object.assign(rec, { swap: link?.swap || null, session: link?.session || null });
 }
 
 export async function saveMetric(date, patch) {
@@ -258,8 +344,8 @@ export async function adaptToCheckIn(date = today()) {
   const r = readinessFor(date);
   const why = (r?.issues || []).slice(0, 2).join(', ');
   const changes = [
-    ...adaptDay(planFor(date), r, { guard: restrictions(date).avoid, why }),
-    ...easeNext(planFor(addDays(date, 1)), r, { guard: restrictions(addDays(date, 1)).avoid, why }),
+    ...adaptDay(planFor(date), r, { guard: restrictions(date).avoid, why, equipment: p.equipment || [] }),
+    ...easeNext(planFor(addDays(date, 1)), r, { guard: restrictions(addDays(date, 1)).avoid, why, equipment: p.equipment || [] }),
   ];
   for (const c of changes) {
     const { adapted, updatedAt, ...original } = c.before;
@@ -317,7 +403,7 @@ export function aiContext() {
     goalRace: goalRace(),
     races: races().filter((r) => r.date >= addDays(t, -30)).map(slim),
     events: events().filter((e) => e.end >= addDays(t, -7)).map(slim),
-    planNext14: store.between('plan', t, addDays(t, 13)).map((s) => ({ date: s.date, type: s.type, subtype: s.subtype, title: s.title, subtitle: s.subtitle, status: s.status, phase: s.phase })),
+    planNext14: store.between('plan', t, addDays(t, 13)).filter((s) => s.status !== 'moved').map((s) => ({ id: s.id, date: s.date, type: s.type, ...(s.runKind ? { kind: s.runKind } : {}), ...(s.activity ? { activity: s.activity } : {}), title: s.title, subtitle: s.subtitle, status: s.status, phase: s.phase, ...(s.original ? { edited: true } : {}) })),
     last14: {
       meals: store.between('meal', addDays(t, -13), t).map((m) => ({ date: m.date, slot: m.slot, text: m.text || (m.items || []).map((i) => i.name).join(', '), totals: { kcal: m.totals?.kcal, protein: m.totals?.protein, fiber: m.totals?.fiber } })),
       workouts: store.between('workout', addDays(t, -13), t).map(slim).map(({ track, ...w }) => w), // GPS tracks stay on the device
@@ -348,7 +434,12 @@ export function aiHandlers() {
       return store.between(kind, from || addDays(today(), -7), to || addDays(today(), 7)).map(({ track, ...r }) => r);
     },
     add_life_event: async (ev) => { await addEvent(ev); return { ok: true, plan: store.between('plan', addDays(ev.start, -3), addDays(ev.end, 3)).map((s) => `${s.date} ${s.title}`), warnings: planMeta()?.warnings }; },
-    edit_session: async (i) => { await editSession(i); return { ok: true }; },
+    edit_session: async (i) => {
+      const w = i.workout || {};
+      const spec = ['replace', 'add'].includes(i.action) ? { kind: w.kind || 'easy', activity: w.activity || '', effort: w.effort || 'easy', durationMin: w.durationMin || null, distKm: w.distKm || null, reps: w.reps || null } : null;
+      const r = await editSession({ id: i.sessionId || '', date: i.date, sessionType: i.sessionType || 'any', action: i.action, toDate: i.toDate, spec, reason: i.reason || '' });
+      return { ok: true, session: r && { id: r.id, date: r.date, title: r.title, subtitle: r.subtitle } };
+    },
     upsert_race: async (r) => {
       const ex = races().find((x) => x.name.toLowerCase() === r.name.toLowerCase() && x.date.slice(0, 4) === r.date.slice(0, 4));
       await store.put({ ...(ex || {}), kind: 'race', ...r });
@@ -356,9 +447,14 @@ export function aiHandlers() {
       return { ok: true, warnings: planMeta()?.warnings };
     },
     log_meal: async ({ date, slot, description, items }) => { await logMeal({ date, slot, text: description, items: items.map((i) => ({ ...i, servings: 1, source: 'ai' })), source: 'ai-chat' }); return { ok: true }; },
-    log_workout: async ({ date, type, title, distKm, durationMin, rpe, notes }) => {
-      await logWorkout({ date, type, title, durationMin, rpe, notes, ...(distKm ? { run: { distKm, timeSec: durationMin ? durationMin * 60 : null } } : {}) });
-      return { ok: true };
+    log_workout: async ({ date, activity, type, title, distKm, durationMin, rpe, notes }) => {
+      const k = WORKOUT_BY_ID[activity] || WORKOUT_BY_ID[type] || null;
+      const t = k?.type || type || 'cross';
+      const kcal = activeKcal(k, { min: durationMin, kg: weightNow(), rpe });
+      const w = await logWorkout({ date: date || today(), type: t, title: title || k?.label || 'Workout', durationMin: durationMin || null, rpe: rpe || null, notes,
+        ...(['cross', 'walk', 'mobility'].includes(t) && k ? { activity: k.id } : {}), ...(k?.sport && t === 'sport' ? { sport: k.sport } : {}), ...(kcal ? { kcal, kcalEst: true } : {}),
+        ...(distKm ? (t === 'run' || t === 'walk' ? { run: { distKm, timeSec: durationMin ? durationMin * 60 : null } } : { distKm }) : {}) });
+      return { ok: true, countedFor: w.session?.title || null, swapped: w.swap || null };
     },
     set_targets: async ({ kcalMin, kcalMax, proteinMin, proteinMax, fiberMin, reason }) => {
       const p = profile();
